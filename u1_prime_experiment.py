@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+U1 prime-kiserlet: mennyi prime kell fejcsere utan, torony nelkul?
+
+Egyretegu tesztnyomat: minden fejhasznalat egy 50 mm hosszu, 6 soros csik.
+A csik ELSO soranak eleje mutatja, mennyire "ures" a furat csere utan: ha a
+bal also sarokbol hianyzik egy darab, annak hosszat (mm) kell lemerni.
+A fejek allasidejet a sorrend adja (nincs mesterseges varakozas):
+  - korforgo szakasz: minden fej ~3 lepesig all,
+  - paros szakasz: ket fej valtja egymast (~1 lepes allas), a masik ketto
+    kozben hosszan pihen, majd azok jonnek (hosszu allasido).
+Kezelesek (TREAT): gyari toronymentes indulas, dokk-prime (gyari es gyors
+valtozat, +0 / +2 mm), darabon beluli +2 mm.
+
+A fejcsere-blokkok a valodi Snapmaker Orca 2.4.1 kimenetet masoljak; a nyomtatas
+eleje es vege egy valodi, mind a 4 fejet hasznalo U1-es G-kodbol (sablon) jon.
+
+  python3 u1_prime_experiment.py plan    --out DIR [--quick]
+  python3 u1_prime_experiment.py gcode   --template valodi.gcode --out DIR [--quick] [--printer URL]
+  python3 u1_prime_experiment.py analyze --results DIR/eredmeny.csv [--uses naplo_uses.csv]
+"""
+import argparse
+import csv
+import json
+import math
+import os
+import re
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from u1_towerless import dock_block, FIL_AREA, RE_T, RE_CFG, cfg_list  # noqa: E402
+
+TREAT = {
+    "first":  dict(kind="none", extra=0.0, hu="bemelegítő (nem mérjük)"),
+    "none":   dict(kind="none", extra=0.0, hu="gyári indulás, torony nélkül"),
+    "dockS2": dict(kind="dock", style="stock", extra=2.0, hu="dokk-prime, gyári makró, +2 mm"),
+    "dockF0": dict(kind="dock", style="fast", extra=0.0, hu="dokk-prime, gyors, +0 mm"),
+    "dockF2": dict(kind="dock", style="fast", extra=2.0, hu="dokk-prime, gyors, +2 mm"),
+    "part2":  dict(kind="part", extra=2.0, hu="darabon belüli +2 mm"),
+}
+COST_ORDER = ["none", "part2", "dockF0", "dockF2", "dockS2"]
+# Becsult idok (mp) CSAK az utemezeshez; a valodi ertekeket az u1_swaplog.py meri.
+EST = dict(swap=12.0, dock_stock=12.0, dock_fast=6.0, part=0.4)
+
+LENGTH = 50.0      # csik hossza, mm
+N_LINES = 6
+PITCH = 0.45
+ROW_PITCH = 5.2
+COL_PITCH = 62.0
+X_MIN, Y_MIN = 12.0, 22.0
+ROWS = 44
+COLS = 4
+BED = 270.0
+PALETTE = ["#222222", "#d9d5d0", "#f78e0e", "#e72f1d"]
+
+
+def e_per_mm(width, height, flow):
+    area = (width - height) * height + math.pi * (height / 2.0) ** 2
+    return area / FIL_AREA * flow
+
+
+def build_plan(tools, treatments, levels, long_treat):
+    t0, t1, t2, t3 = tools
+    uses = []
+
+    def add(tool, phase, treat, measured):
+        uses.append(dict(tool=tool, phase=phase, treat=treat, measured=measured))
+
+    for t in tools:
+        add(t, "warmup", "first", False)
+    for tr in treatments:
+        for t in tools:
+            add(t, "rr", tr, True)
+    strip_t = N_LINES * LENGTH / 50.0 + 1.5
+    over = []
+    for tr in treatments:
+        d = TREAT[tr]
+        over.append(EST["dock_" + d["style"]] if d["kind"] == "dock" else
+                    (EST["part"] if d["kind"] == "part" else 0.0))
+    step = EST["swap"] + strip_t + sum(over) / len(over)
+    for li, level in enumerate(levels):
+        k = max(3, int(math.ceil(level / step)))
+        trs = treatments if li == 0 else long_treat
+        for tr in trs:
+            for (a, b), (c, d) in (((t0, t1), (t2, t3)), ((t2, t3), (t0, t1))):
+                for s in range(k):
+                    w = a if s % 2 == 0 else b
+                    if s < 2:
+                        add(w, "pair%d" % level, "none", False)
+                    else:
+                        add(w, "pair%d" % level, treatments[(s - 2) % len(treatments)], True)
+                add(c, "long%d" % level, tr, True)
+                add(d, "long%d" % level, tr, True)
+    if len(uses) > ROWS * COLS:
+        raise SystemExit("HIBA: %d csik nem fer a talcara (max %d). Vegyel ki szintet/kezelest."
+                         % (len(uses), ROWS * COLS))
+    # elrendezes + idoszimulacio
+    t = 0.0
+    last_end = {}
+    for i, u in enumerate(uses):
+        if i > 0 and uses[i - 1]["tool"] == u["tool"]:
+            raise SystemExit("belso hiba: ket egymast koveto hasznalat ugyanazzal a fejjel")
+        u["idx"] = i + 1
+        u["col"], u["row"] = i // ROWS, i % ROWS
+        u["x0"] = X_MIN + u["col"] * COL_PITCH
+        u["y0"] = Y_MIN + u["row"] * ROW_PITCH
+        d = TREAT[u["treat"]]
+        dt = 0.0 if i == 0 else EST["swap"]
+        if d["kind"] == "dock":
+            dt += EST["dock_" + d["style"]]
+        elif d["kind"] == "part":
+            dt += EST["part"]
+        u["start_s"] = t + dt
+        u["end_s"] = u["start_s"] + strip_t
+        u["idle_plan_s"] = (u["start_s"] - last_end[u["tool"]]) if u["tool"] in last_end else None
+        last_end[u["tool"]] = u["end_s"]
+        t = u["end_s"]
+        u["preheat"] = []
+    # eloremelegites: mint az Orca "preheat time: 30s"
+    prev_use = {}
+    for i, u in enumerate(uses):
+        p = prev_use.get(u["tool"], -1)
+        cand = [j for j in range(p + 1, i) if uses[j]["start_s"] <= u["start_s"] - 30.0]
+        if cand:
+            uses[max(cand)]["preheat"].append(u["tool"])
+        prev_use[u["tool"]] = i
+    return uses
+
+
+def write_plan_files(uses, outdir, colors):
+    os.makedirs(outdir, exist_ok=True)
+    with open(os.path.join(outdir, "terv.csv"), "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["idx", "oszlop", "sor", "fej", "szakasz", "kezeles", "mert", "terv_allasido_s",
+                    "x0", "y0"])
+        for u in uses:
+            w.writerow([u["idx"], u["col"] + 1, u["row"] + 1, u["tool"] + 1, u["phase"], u["treat"],
+                        int(u["measured"]),
+                        "" if u["idle_plan_s"] is None else round(u["idle_plan_s"]),
+                        u["x0"], round(u["y0"], 2)])
+    res = os.path.join(outdir, "eredmeny.csv")
+    if not os.path.exists(res):
+        with open(res, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["idx", "oszlop", "sor", "fej", "szakasz", "kezeles", "terv_allasido_s",
+                        "hiany_mm", "megjegyzes"])
+            for u in uses:
+                if u["measured"]:
+                    w.writerow([u["idx"], u["col"] + 1, u["row"] + 1, u["tool"] + 1, u["phase"],
+                                u["treat"], round(u["idle_plan_s"]), "", ""])
+    # terkep (SVG): elol = lent, ahogy a talcat a gep elott allva latod
+    s = 3.4
+    W, H = BED * s + 20, BED * s + 170
+    o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" '
+         'font-family="Helvetica,Arial,sans-serif">' % (W, H, W, H),
+         '<rect width="100%" height="100%" fill="#ffffff"/>',
+         '<rect x="10" y="10" width="%.0f" height="%.0f" fill="#3b3b3b" stroke="#000"/>' % (BED * s, BED * s)]
+    for u in uses:
+        x = 10 + u["x0"] * s
+        y = 10 + (BED - u["y0"] - N_LINES * PITCH) * s
+        col = colors[u["tool"] % len(colors)]
+        op = "1" if u["measured"] else "0.45"
+        o.append('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s" opacity="%s"/>'
+                 % (x, y, LENGTH * s, N_LINES * PITCH * s, col, op))
+        if u["measured"]:
+            lab = "%d  %s  %ds" % (u["idx"], u["treat"], round(u["idle_plan_s"]))
+            o.append('<text x="%.1f" y="%.1f" font-size="9.5" fill="#ffffff">%s</text>'
+                     % (x + 2, y - 2.5, lab))
+            o.append('<circle cx="%.1f" cy="%.1f" r="3" fill="none" stroke="#00e5ff" stroke-width="1.2"/>'
+                     % (x, y + N_LINES * PITCH * s))
+    yb = BED * s + 30
+    o.append('<text x="10" y="%.0f" font-size="15" font-weight="bold">U1 prime-kísérlet: %d csík, '
+             'ebből %d mért. Elöl = lent.</text>' % (yb, len(uses), sum(1 for u in uses if u["measured"])))
+    o.append('<text x="10" y="%.0f" font-size="13">A türkiz kör a csík BAL ALSÓ sarka: itt indul az '
+             'első sor. Ha innen hiányzik, a hiány hosszát írd az eredmeny.csv-be (mm).</text>' % (yb + 20))
+    o.append('<text x="10" y="%.0f" font-size="13">Felirat: sorszám, kezelés, tervezett állásidő. '
+             'Halvány csík = töltelék, nem mérjük.</text>' % (yb + 38))
+    yy = yb + 58
+    for k in COST_ORDER:
+        o.append('<text x="10" y="%.0f" font-size="12">%s = %s</text>' % (yy, k, TREAT[k]["hu"]))
+        yy += 16
+    o.append("</svg>")
+    with open(os.path.join(outdir, "terkep.svg"), "w", encoding="utf-8") as f:
+        f.write("\n".join(o))
+
+
+def split_template(lines):
+    i0 = next(i for i, ln in enumerate(lines) if ln.startswith(";LAYER_CHANGE"))
+    i1 = next(i for i in range(i0, i0 + 60) if lines[i].startswith("SET_PRINT_STATS_INFO"))
+    pe = max(i for i, ln in enumerate(lines) if ln.startswith("PRINT_END"))
+    tb = max(i for i in range(pe) if lines[i].startswith(";TYPE:Custom"))
+    if tb < i1:
+        raise SystemExit("HIBA: a sablon vegen nem talalom a ';TYPE:Custom' zaro blokkot.")
+    return lines[:i0], lines[i0:i1 + 1], lines[tb:]
+
+
+def gen_gcode(uses, tpl_lines):
+    cfg = {}
+    for ln in tpl_lines:
+        m = RE_CFG.match(ln)
+        if m:
+            cfg[m.group(1)] = m.group(2)
+    if cfg.get("use_relative_e_distances", "1").strip() != "1":
+        raise SystemExit("HIBA: a sablon nem relativ extrudalasu.")
+    head, lc, tail = split_template(tpl_lines)
+    initial = 0
+    for ln in head:
+        m = RE_T.match(ln)
+        if m:
+            initial = int(m.group(1))
+    fed = set(int(x) for ln in head for x in re.findall(r'^SM_PRINT_AUTO_FEED EXTRUDER=(\d+)', ln))
+    need = set(u["tool"] for u in uses)
+    if not need <= fed:
+        raise SystemExit("HIBA: a sablon inditoblokkja csak a %s fejeket kesziti elo, a tervhez %s kell."
+                         % (sorted(fed), sorted(need)))
+    if uses[0]["tool"] != initial:
+        raise SystemExit("HIBA: a terv elso feje (T%d) nem a sablon kezdofeje (T%d)."
+                         % (uses[0]["tool"], initial))
+    z = 0.25
+    for ln in lc:
+        m = re.match(r'^;Z:([\d.]+)', ln)
+        if m:
+            z = float(m.group(1))
+    r0 = 0.0
+    for ln in lc:
+        m = re.match(r'^G1 E-([\d.]+) F', ln)
+        if m:
+            r0 = float(m.group(1))
+    flow = cfg_list(cfg, "filament_flow_ratio", 0, 0.98)
+    epm = e_per_mm(0.5, z, flow)
+    ooze = cfg.get("ooze_prevention", "1").strip() == "1"
+    delta = cfg_list(cfg, "standby_temperature_delta", 0, -150.0)
+
+    def temp(t):
+        return int(cfg_list(cfg, "nozzle_temperature_initial_layer", t,
+                            cfg_list(cfg, "nozzle_temperature", t, 220.0)))
+
+    def rtc(t):
+        return cfg_list(cfg, "retract_length_toolchange", t, 10.0)
+
+    def rn(t):
+        return cfg_list(cfg, "retraction_length", t, 1.5)
+
+    est_min = int(math.ceil(uses[-1]["end_s"] / 60.0)) + 10
+    out = []
+    for ln in head:
+        if ln.startswith("EXCLUDE_OBJECT_DEFINE"):
+            continue
+        ln = re.sub(r'TOTAL_LAYER=\d+', 'TOTAL_LAYER=1', ln)
+        ln = re.sub(r'^; total layer number: \d+', '; total layer number: 1', ln)
+        ln = re.sub(r'^M73 P0 R\d+', 'M73 P0 R%d' % est_min, ln)
+        out.append(ln)
+    body_start = len(out)
+    out += [re.sub(r'TOTAL_LAYER=\d+', 'TOTAL_LAYER=1', ln) for ln in lc]
+    g = out.append
+    g("; === U1 prime-kiserlet: %d csik (generalta: u1_prime_experiment.py) ===" % len(uses))
+    for t in sorted(need - {initial}):
+        g("M104 S%d T%d ; bemelegites az elso hasznalathoz" % (temp(t), t))
+    seen = set()
+    end_xy = None
+    for i, u in enumerate(uses):
+        t = u["tool"]
+        d = TREAT[u["treat"]]
+        x0, y0 = u["x0"], u["y0"]
+        first_use = t not in seen
+        g("; --- csik %d: T%d %s %s ---" % (u["idx"], t, u["phase"], u["treat"]))
+        if i == 0:
+            g("G1 Z%.2f F30000" % (z + 1.0))
+            g("G1 X%.3f Y%.3f" % (x0, y0))
+            g("G1 Z%.2f" % z)
+            if r0 > 0:
+                g("G1 E%.3f F1800" % r0)
+        else:
+            p = uses[i - 1]["tool"]
+            ex, ey, sgn = end_xy
+            g("G1 E-%.5f F1800" % (rtc(p) - 0.3))
+            g(";WIPE_START")
+            g("G1 F3000")
+            g("G1 X%.3f Y%.3f E-.3" % (ex - 2.0 * sgn, ey))
+            g(";WIPE_END")
+            g("; filament end gcode ")
+            if ooze:
+                g("M104 S%d T%d ; set nozzle temperature ;cooldown" % (temp(p) + delta, p))
+            g("; Change Tool%d -> Tool%d (layer 0)" % (p, t))
+            g("G91")
+            g("G1 Z1.5 F600")
+            g("G90")
+            g("G1 F21000")
+            g("M104 S%d T%d" % (temp(t), t))
+            g("M400")
+            g("T%d" % t)
+            if t != initial:
+                g("SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d" % t)
+            if d["kind"] == "dock" and not first_use:
+                for b in dock_block(t, temp(t), rtc(t) + d["extra"], rn(t), style=d["style"],
+                                    note="kiserlet %s" % u["treat"]):
+                    g(b)
+            g("G90")
+            g("M106 P2 S0")
+            g("M106 S0")
+            g("M104 S%d T%d ; set nozzle temperature" % (temp(t), t))
+            if first_use:
+                g("M109 T%d S%d" % (t, temp(t)))
+                g("G1 E-%.3f F1800" % rn(t))
+            g("G1 Z%.2f F30000" % (z + 1.5))
+            g("G1 X%.3f Y%.3f" % (x0, y0))
+            g("G1 Z%.2f" % z)
+            if first_use:
+                g("G1 E%.3f F1800" % rn(t))
+            elif d["kind"] == "dock":
+                g("G1 E%.3f F1800" % rn(t))
+            else:
+                g("G1 E%.3f F1800" % rtc(t))
+                if d["kind"] == "part":
+                    g("G1 E%.3f F360" % d["extra"])
+        seen.add(t)
+        for h in u["preheat"]:
+            g("M104 S%d T%d ; preheat T%d time: 30s" % (temp(h), h, h))
+        g("SET_VELOCITY_LIMIT ACCEL=500 ACCEL_TO_DECEL=250")
+        g(";TYPE:Outer wall")
+        g(";WIDTH:0.5")
+        g("G1 F3000")
+        x, y = x0, y0
+        sgn = 1.0
+        for k in range(N_LINES):
+            x2 = x0 + LENGTH if k % 2 == 0 else x0
+            sgn = 1.0 if x2 > x else -1.0
+            g("G1 X%.3f Y%.3f E%.5f" % (x2, y, abs(x2 - x) * epm))
+            x = x2
+            if k < N_LINES - 1:
+                y += PITCH
+                g("G1 X%.3f Y%.3f E%.5f" % (x, y, PITCH * epm))
+        end_xy = (x, y, sgn)
+    g("G1 E-%.3f F1800" % rn(uses[-1]["tool"]))
+    g("G1 Z%.2f F30000" % (z + 5.0))
+    g("M106 S0")
+    g("M106 P2 S0")
+    body_end = len(out)
+    out += tail
+    return out, (body_start, body_end)
+
+
+def validate(lines, rng):
+    a, b = rng
+    absolute = True
+    n_t = 0
+    for i in range(a, b):
+        ln = lines[i]
+        if len(ln) > 250:
+            raise SystemExit("tul hosszu sor: %d" % (i + 1))
+        if ln == "G90":
+            absolute = True
+        elif ln == "G91":
+            absolute = False
+        elif RE_T.match(ln):
+            n_t += 1
+        elif ln.startswith("G1 ") and absolute:
+            for ax, val in re.findall(r'([XY])(-?[\d.]+)', ln.split(";")[0]):
+                v = float(val)
+                if not (5.0 <= v <= 265.0):
+                    raise SystemExit("HIBA: %s=%.2f a talcan kivul (sor %d): %s" % (ax, v, i + 1, ln))
+            mz = re.search(r'Z(-?[\d.]+)', ln.split(";")[0])
+            if mz and float(mz.group(1)) < 0.2:
+                raise SystemExit("HIBA: tul alacsony Z (sor %d): %s" % (i + 1, ln))
+        if "nan" in ln.lower() and not ln.startswith(";"):
+            raise SystemExit("HIBA: NaN a sorban %d" % (i + 1))
+    return n_t
+
+
+def http_json(url, timeout=8):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def check_printer(base, tools):
+    """Csak olvas: megvannak-e a makrok, be van-e toltve mind a negy fej."""
+    base = base.rstrip("/")
+    need = ["MOVE_TO_DISCARD_FILAMENT_POSITION", "INNER_PREEXTRUDE_FILAMENT",
+            "INNER_CUTOFF_BASE_DISCARD", "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD",
+            "INNER_DISCARD_FILAMENT_BASE_DISCARD", "SAVE_GCODE_STATE", "RESTORE_GCODE_STATE"]
+    helpd = http_json(base + "/printer/gcode/help")["result"]
+    missing = [n for n in need if n not in helpd]
+    st = http_json(base + "/printer/objects/query?print_task_config&print_stats")["result"]["status"]
+    ptc = st["print_task_config"]
+    info = {"missing_macros": missing, "state": st["print_stats"]["state"], "tools": []}
+    colors = list(PALETTE)
+    for t in tools:
+        rgba = ptc["filament_color_rgba"][t]
+        colors[t] = "#" + rgba[:6]
+        info["tools"].append(dict(tool=t + 1, exist=ptc["filament_exist"][t], type=ptc["filament_type"][t],
+                                  sub=ptc["filament_sub_type"][t], soft=ptc["filament_soft"][t],
+                                  color="#" + rgba[:6]))
+    return info, colors
+
+
+def analyze(a):
+    rows = []
+    with open(a.results, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            v = (r.get("hiany_mm") or "").strip().replace(",", ".")
+            if v == "":
+                continue
+            r["gap"] = float(v)
+            r["idle"] = float(r["terv_allasido_s"])
+            rows.append(r)
+    if not rows:
+        raise SystemExit("Nincs kitoltott hiany_mm az eredmeny.csv-ben.")
+    swap_time = None
+    if a.uses:
+        act = {}
+        aways = []
+        with open(a.uses, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r.get("idle_s"):
+                    act[int(r["use_idx"])] = float(r["idle_s"])
+                if r.get("away_s"):
+                    aways.append(float(r["away_s"]))
+        hit = 0
+        for r in rows:
+            if int(r["idx"]) in act:
+                r["idle"] = act[int(r["idx"])]
+                hit += 1
+        print("Valodi allasido a naplobol: %d / %d sorhoz." % (hit, len(rows)))
+        if aways:
+            # az away_s csak a dokk-zonaban toltott ido, nem a teljes csere:
+            # a csereidot az u1_swaptime.py meri, ezert innen nem irjuk felul.
+            swap_time = None
+    epm = e_per_mm(0.5, 0.25, 0.98)
+    groups = {}
+    for r in rows:
+        lvl = "rovid" if r["szakasz"].startswith("pair") else ("kozepes" if r["szakasz"] == "rr" else r["szakasz"])
+        groups.setdefault((lvl, r["kezeles"]), []).append(r)
+    table = []
+    print("\n%-10s %-8s %3s %9s %9s %8s" % ("szint", "kezeles", "n", "allas_s", "hiany_atl", "hiany_max"))
+    for (lvl, tr), rs in sorted(groups.items(), key=lambda kv: (sum(x["idle"] for x in kv[1]) / len(kv[1]), kv[0][1])):
+        idle = sum(x["idle"] for x in rs) / len(rs)
+        gm = sum(x["gap"] for x in rs) / len(rs)
+        gx = max(x["gap"] for x in rs)
+        table.append(dict(level=lvl, treat=tr, n=len(rs), idle_s=round(idle, 1), gap_mean=round(gm, 2),
+                          gap_max=round(gx, 2)))
+        print("%-10s %-8s %3d %9.0f %9.2f %8.2f" % (lvl, tr, len(rs), idle, gm, gx))
+    # kalibracio a 'none' sorokbol: hiany (mm vonal) -> hianyzo szal (mm), biztonsagi szorzoval
+    pts = [[0.0, 0.0]]
+    for t in sorted((x for x in table if x["treat"] == "none"), key=lambda x: x["idle_s"]):
+        need = t["gap_max"] * epm * a.safety
+        pts.append([t["idle_s"], round(max(need, pts[-1][1]), 3)])
+    best = {}
+    for t in table:
+        cur = best.get(t["level"])
+        key = (t["gap_mean"], COST_ORDER.index(t["treat"]) if t["treat"] in COST_ORDER else 9)
+        if cur is None or key < cur[0]:
+            best[t["level"]] = (key, t["treat"])
+    cal = {
+        "source": "measured %s %s" % (time.strftime("%Y-%m-%d"), os.path.basename(a.results)),
+        "points": pts,
+        "per_tool": {},
+        "prime_feed": 360,
+        "max_extra_mm": 8.0,
+        "best_treatment_by_level": {k: v[1] for k, v in best.items()},
+        "table": table,
+        "note": "points: a gyari (none) indulas legnagyobb hianya x vonal-keresztmetszet x %.1f biztonsag" % a.safety,
+    }
+    if swap_time:
+        cal["swap_time_s"] = round(swap_time, 1)
+    dst = a.out or os.path.join(os.path.dirname(os.path.abspath(a.results)), "kalibracio.json")
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump(cal, f, indent=1, ensure_ascii=False)
+    print("\nKalibracios pontok (allasido s -> plusz szal mm): %s" % pts)
+    print("Legjobb kezeles szintenkent: %s" % cal["best_treatment_by_level"])
+    print("Mentve: %s" % dst)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="U1 prime-kiserlet")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("plan", "gcode"):
+        p = sub.add_parser(name)
+        p.add_argument("--out", required=True)
+        p.add_argument("--quick", action="store_true", help="rovid kapuvizsga: 3 kezeles, 120 s szint")
+        p.add_argument("--treatments", default="none,dockS2,dockF0,dockF2,part2")
+        p.add_argument("--levels", default="120,300")
+        p.add_argument("--long-treat", default="none,dockF2")
+        p.add_argument("--tools", default="0,1,2,3")
+        p.add_argument("--printer", default=None, help="Moonraker cim, csak olvasasra (ellenorzes)")
+        if name == "gcode":
+            p.add_argument("--template", required=True)
+    p = sub.add_parser("analyze")
+    p.add_argument("--results", required=True)
+    p.add_argument("--uses", default=None, help="az u1_swaplog.py *_uses.csv kimenete")
+    p.add_argument("--safety", type=float, default=1.5)
+    p.add_argument("--out", default=None)
+    a = ap.parse_args(argv)
+
+    if a.cmd == "analyze":
+        return analyze(a)
+
+    tools = [int(x) for x in a.tools.split(",")]
+    if len(tools) != 4:
+        raise SystemExit("Pontosan 4 fej kell (pl. --tools 0,1,2,3).")
+    treatments = [x for x in a.treatments.split(",") if x]
+    levels = [int(x) for x in a.levels.split(",") if x]
+    long_treat = [x for x in a.long_treat.split(",") if x]
+    if a.quick:
+        treatments, levels, long_treat = ["none", "dockF2", "part2"], [120], ["none", "dockF2"]
+    for x in treatments + long_treat:
+        if x not in TREAT:
+            raise SystemExit("Ismeretlen kezeles: %s" % x)
+    uses = build_plan(tools, treatments, levels, long_treat)
+    colors = list(PALETTE)
+    if a.printer:
+        info, colors = check_printer(a.printer, tools)
+        print("Nyomtato allapota: %s" % info["state"])
+        for t in info["tools"]:
+            print("  fej %(tool)d: %(type)s %(sub)s %(color)s betoltve=%(exist)s puha=%(soft)s" % t)
+        if info["missing_macros"]:
+            raise SystemExit("HIBA: hianyzo makrok a gepen: %s" % info["missing_macros"])
+        if not all(t["exist"] for t in info["tools"]):
+            raise SystemExit("HIBA: nincs mind a 4 fejben szal.")
+        if any(t["type"] != "PLA" or t["soft"] for t in info["tools"]):
+            print("  FIGYELEM: nem mind PLA / van puha szal - a sablon homersekletei nem biztos, hogy jok.")
+        print("  A szukseges makrok mind megvannak a gepen.")
+    write_plan_files(uses, a.out, colors)
+    n_meas = sum(1 for u in uses if u["measured"])
+    print("Terv: %d csik (%d mert), becsult nyomtatasi ido %.0f perc + inditas." % (
+        len(uses), n_meas, uses[-1]["end_s"] / 60.0))
+    if a.cmd == "gcode":
+        with open(a.template, encoding="utf-8", errors="replace") as f:
+            tpl = f.read().replace("\r\n", "\n").split("\n")
+        lines, rng = gen_gcode(uses, tpl)
+        n_t = validate(lines, rng)
+        name = "TowerLess_prime_teszt_%dcsik.gcode" % len(uses)
+        dst = os.path.join(a.out, name)
+        with open(dst, "w", encoding="utf-8", newline="") as f:
+            f.write("\n".join(lines))
+        print("G-kod: %s (%d sor, %d fejcsere a torzsben, hatarok rendben)" % (
+            dst, len(lines), n_t))
+    print("Kimenet: %s (terv.csv, eredmeny.csv, terkep.svg)" % a.out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

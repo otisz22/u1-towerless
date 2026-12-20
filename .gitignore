@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.gcode
+kiserlet_*/
+proba/
+naplo/
+out/
+log/
+kalibracio.json
