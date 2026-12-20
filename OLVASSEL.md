@@ -112,6 +112,25 @@ A 154 csíkos teszt a becslés szerint kb. 305 mp állásidőig ér, a 64 csíko
 - A mért csíkok valós állásideje 19–170 mp (rövid szint 19–30, közepes 49–81, hosszú 108–170 mp).
 - A csíkok hiányainak lemérése még hátravan.
 
+## 2. kör: torony és kidobás nélkül (előkészítve, még nem nyomtattuk)
+
+```bash
+python3 u1_prime_experiment.py gcode --round2 --template <torony nélküli U1 G-kód> --out test_round2
+```
+
+148 csík, ebből 48 mért, a csíkok becsülve 44 perc. A halvány csíkok csak az időt töltik ki, azokat nem kell mérni. A mért állásidők a valódi nyomatéhoz igazodnak: közepes szint kb. 50–65 mp, hosszú szint kb. 180–225 mp (a tornyos nyomat mediánja 211 mp volt).
+
+| Kezelés | Mit csinál | Kidobott anyag |
+|---|---|---|
+| `none` | gyári indulás torony nélkül (viszonyítási alap) | 0 |
+| `wipe` | csak kefés törlés a dokk előtt, kinyomás nélkül | 0 |
+| `r5` | 5 mm csere-visszahúzás a 10 mm helyett | 0 |
+| `jit` | előmelegítés 16 mp-cel a csere előtt a 30 mp helyett | 0 |
+| `dockQ2` | gyorsított dokk-prime, +2 mm | 2 mm szál |
+| `combo` | törlés + 5 mm visszahúzás + 16 mp előmelegítés | 0 |
+
+Minden kezelés mind a négy fejen szerepel mindkét állásidő-szinten. A `none` kivételével ezek a kezelések még nem futottak a gépen.
+
 ## SwapLess: több réteg egy fejjel (u1_swapless.py)
 
 Ha a színek a tárgyasztalon elég messze vannak egymástól, egy fej egymás után több réteget is megrajzol a saját területén, és csak utána jön a következő fej. Kevesebb fejcsere, rövidebb nyomtatás, kevesebb prime.

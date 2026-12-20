@@ -31,7 +31,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from u1_towerless import dock_block, FIL_AREA, RE_T, RE_CFG, cfg_list  # noqa: E402
+from u1_towerless import dock_block, wipe_block, FIL_AREA, RE_T, RE_CFG, cfg_list  # noqa: E402
 
 TREAT = {
     "first":  dict(kind="none", extra=0.0, desc="warm-up (not measured)"),
@@ -40,10 +40,28 @@ TREAT = {
     "dockF0": dict(kind="dock", style="fast", extra=0.0, desc="dock prime, fast, +0 mm"),
     "dockF2": dict(kind="dock", style="fast", extra=2.0, desc="dock prime, fast, +2 mm"),
     "part2":  dict(kind="part", extra=2.0, desc="in-part +2 mm"),
+    # second round: ways to need no prime at all
+    "wipe":   dict(kind="wipe", extra=0.0, desc="brush only at the station, nothing extruded"),
+    "r5":     dict(kind="none", extra=0.0, rtc=5.0, desc="toolchange retraction 5 mm instead of 10"),
+    "jit":    dict(kind="none", extra=0.0, lead=16.0,
+                   desc="preheat 16 s before the toolchange instead of 30 s"),
+    "dockQ2": dict(kind="dock", style="quick", extra=2.0, desc="dock prime, quick, +2 mm"),
+    "combo":  dict(kind="wipe", extra=0.0, rtc=5.0, lead=16.0,
+                   desc="brush only + 5 mm retraction + 16 s preheat"),
 }
-COST_ORDER = ["none", "part2", "dockF0", "dockF2", "dockS2"]
-# Estimated times (s) ONLY for scheduling; the real values are measured by u1_swaplog.py.
-EST = dict(swap=12.0, dock_stock=12.0, dock_fast=6.0, part=0.4)
+COST_ORDER = ["none", "jit", "r5", "part2", "wipe", "combo", "dockQ2", "dockF0", "dockF2", "dockS2"]
+# Times (s) used ONLY for scheduling; the real values are measured by u1_swaplog.py.
+# swap and dock_fast were measured on 2026-12-20 (medians 6.1 and 8.6 s); the rest are estimates.
+EST = dict(swap=6.1, dock_stock=12.0, dock_fast=8.6, dock_quick=5.0, wipe=2.0, part=0.4)
+PREHEAT_LEAD = 30.0    # s before the toolchange, like the slicer's "preheat time"
+
+
+def overhead(treat):
+    """Extra time a treatment adds to a toolchange (s)."""
+    k = TREAT[treat]
+    if k["kind"] == "dock":
+        return EST["dock_" + k["style"]]
+    return EST.get(k["kind"], 0.0)
 
 LENGTH = 50.0      # strip length, mm
 N_LINES = 6
@@ -62,25 +80,27 @@ def e_per_mm(width, height, flow):
     return area / FIL_AREA * flow
 
 
-def build_plan(tools, treatments, levels, long_treat):
+def build_plan(tools, treatments, levels, long_treat, sparse=False, filler_feed=3000.0):
     t0, t1, t2, t3 = tools
     uses = []
 
-    def add(tool, phase, treat, measured):
-        uses.append(dict(tool=tool, phase=phase, treat=treat, measured=measured))
+    def add(tool, phase, treat, measured, filler=False):
+        uses.append(dict(tool=tool, phase=phase, treat=treat, measured=measured,
+                         feed=filler_feed if filler else 3000.0))
 
     for t in tools:
         add(t, "warmup", "first", False)
     for tr in treatments:
         for t in tools:
             add(t, "rr", tr, True)
-    strip_t = N_LINES * LENGTH / 50.0 + 1.5
-    over = []
-    for tr in treatments:
-        d = TREAT[tr]
-        over.append(EST["dock_" + d["style"]] if d["kind"] == "dock" else
-                    (EST["part"] if d["kind"] == "part" else 0.0))
-    step = EST["swap"] + strip_t + sum(over) / len(over)
+    def strip_time(feed):
+        return N_LINES * LENGTH / (feed / 60.0) + 1.5
+
+    if sparse:
+        # the pair strips only pass the time: plain toolchanges, optionally printed slower
+        step = EST["swap"] + strip_time(filler_feed)
+    else:
+        step = EST["swap"] + strip_time(3000.0) + sum(overhead(tr) for tr in treatments) / len(treatments)
     for li, level in enumerate(levels):
         k = max(3, int(math.ceil(level / step)))
         trs = treatments if li == 0 else long_treat
@@ -88,7 +108,9 @@ def build_plan(tools, treatments, levels, long_treat):
             for (a, b), (c, d) in (((t0, t1), (t2, t3)), ((t2, t3), (t0, t1))):
                 for s in range(k):
                     w = a if s % 2 == 0 else b
-                    if s < 2:
+                    if sparse:
+                        add(w, "pair%d" % level, "none", False, filler=True)
+                    elif s < 2:
                         add(w, "pair%d" % level, "none", False)
                     else:
                         add(w, "pair%d" % level, treatments[(s - 2) % len(treatments)], True)
@@ -107,30 +129,44 @@ def build_plan(tools, treatments, levels, long_treat):
         u["col"], u["row"] = i // ROWS, i % ROWS
         u["x0"] = X_MIN + u["col"] * COL_PITCH
         u["y0"] = Y_MIN + u["row"] * ROW_PITCH
-        d = TREAT[u["treat"]]
-        dt = 0.0 if i == 0 else EST["swap"]
-        if d["kind"] == "dock":
-            dt += EST["dock_" + d["style"]]
-        elif d["kind"] == "part":
-            dt += EST["part"]
+        dt = 0.0 if i == 0 else EST["swap"] + overhead(u["treat"])
         u["start_s"] = t + dt
-        u["end_s"] = u["start_s"] + strip_t
+        u["end_s"] = u["start_s"] + strip_time(u["feed"])
         u["idle_plan_s"] = (u["start_s"] - last_end[u["tool"]]) if u["tool"] in last_end else None
         last_end[u["tool"]] = u["end_s"]
         t = u["end_s"]
         u["preheat"] = []
-    # preheat ahead of use, like Orca's "preheat time: 30s"
+    # preheat ahead of the toolchange, like the slicer's "preheat time"; the command is placed
+    # in front of the line that is being printed at that moment
     prev_use = {}
     for i, u in enumerate(uses):
         p = prev_use.get(u["tool"], -1)
-        cand = [j for j in range(p + 1, i) if uses[j]["start_s"] <= u["start_s"] - 30.0]
-        if cand:
-            uses[max(cand)]["preheat"].append(u["tool"])
-        elif p >= 0 and p + 1 < i:
-            # used again within the preheat time: reheat right away, so the tool does not
-            # cool down through a short pause
-            uses[p + 1]["preheat"].append(u["tool"])
+        lead = TREAT[u["treat"]].get("lead", PREHEAT_LEAD)
+        place = None
+        if i > 0:
+            t_cmd = uses[i - 1]["end_s"] - lead
+            for j in range(i - 1, p, -1):
+                if uses[j]["start_s"] <= t_cmd:
+                    done = int((t_cmd - uses[j]["start_s"]) / (LENGTH / (uses[j]["feed"] / 60.0) + 0.1))
+                    place = (j, min(done, N_LINES - 1))
+                    break
+            if place is None and p >= 0 and p + 1 < i:
+                # used again within the preheat time: reheat right away, so the tool does not
+                # cool down through a short pause
+                place = (p + 1, 0)
+        if place:
+            uses[place[0]]["preheat"].append((u["tool"], place[1]))
         prev_use[u["tool"]] = i
+    # toolchange retraction: a treatment may ask for a shorter one; it is applied when the tool
+    # is put away before that use, and refilled by the same amount when it comes back
+    nxt = {}
+    for u in reversed(uses):
+        u["rtc_exit"] = TREAT[nxt[u["tool"]]["treat"]].get("rtc") if u["tool"] in nxt else None
+        nxt[u["tool"]] = u
+    prev = {}
+    for u in uses:
+        u["rtc_in"] = prev[u["tool"]]["rtc_exit"] if u["tool"] in prev else None
+        prev[u["tool"]] = u
     return uses
 
 
@@ -157,7 +193,7 @@ def write_plan_files(uses, outdir, colors):
                                 u["treat"], round(u["idle_plan_s"]), "", ""])
     # map (SVG): front = bottom, the way you see the bed when standing in front of the machine
     s = 3.4
-    W, H = BED * s + 20, BED * s + 170
+    W, H = BED * s + 20, BED * s + 200
     o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" '
          'font-family="Helvetica,Arial,sans-serif">' % (W, H, W, H),
          '<rect width="100%" height="100%" fill="#ffffff"/>',
@@ -183,7 +219,8 @@ def write_plan_files(uses, outdir, colors):
     o.append('<text x="10" y="%.0f" font-size="13">Label: number, treatment, planned idle time. '
              'Faint strip = filler, not measured.</text>' % (yb + 38))
     yy = yb + 58
-    for k in COST_ORDER:
+    used = set(u["treat"] for u in uses)
+    for k in [k for k in COST_ORDER if k in used]:
         o.append('<text x="10" y="%.0f" font-size="12">%s = %s</text>' % (yy, k, TREAT[k]["desc"]))
         yy += 16
     o.append("</svg>")
@@ -280,7 +317,8 @@ def gen_gcode(uses, tpl_lines):
         else:
             p = uses[i - 1]["tool"]
             ex, ey, sgn = end_xy
-            g("G1 E-%.5f F1800" % (rtc(p) - 0.3))
+            rin = u.get("rtc_in") or rtc(t)
+            g("G1 E-%.5f F1800" % ((uses[i - 1].get("rtc_exit") or rtc(p)) - 0.3))
             g(";WIPE_START")
             g("G1 F3000")
             g("G1 X%.3f Y%.3f E-.3" % (ex - 2.0 * sgn, ey))
@@ -303,8 +341,12 @@ def gen_gcode(uses, tpl_lines):
                 g("TEMPERATURE_WAIT SENSOR=%s MINIMUM=%d" % (
                     "extruder" if t == 0 else "extruder%d" % t, temp(t) - 5))
             if d["kind"] == "dock" and not first_use:
-                for b in dock_block(t, temp(t), rtc(t) + d["extra"], rn(t), style=d["style"],
+                for b in dock_block(t, temp(t), rin + d["extra"], rn(t), style=d["style"],
+                                    dwell_ms=500 if d["style"] == "quick" else 2000, fast_len=rin,
                                     note="experiment %s" % u["treat"]):
+                    g(b)
+            elif d["kind"] == "wipe" and not first_use:
+                for b in wipe_block(t, note="experiment %s" % u["treat"]):
                     g(b)
             g("G90")
             g("M106 P2 S0")
@@ -321,19 +363,20 @@ def gen_gcode(uses, tpl_lines):
             elif d["kind"] == "dock":
                 g("G1 E%.3f F1800" % rn(t))
             else:
-                g("G1 E%.3f F1800" % rtc(t))
+                g("G1 E%.3f F1800" % rin)
                 if d["kind"] == "part":
                     g("G1 E%.3f F360" % d["extra"])
         seen.add(t)
-        for h in u["preheat"]:
-            g("M104 S%d T%d ; preheat T%d time: 30s" % (temp(h), h, h))
         g("SET_VELOCITY_LIMIT ACCEL=500 ACCEL_TO_DECEL=250")
         g(";TYPE:Outer wall")
         g(";WIDTH:0.5")
-        g("G1 F3000")
+        g("G1 F%d" % u.get("feed", 3000))
         x, y = x0, y0
         sgn = 1.0
         for k in range(N_LINES):
+            for h, at in u["preheat"]:
+                if at == k:
+                    g("M104 S%d T%d ; preheat T%d" % (temp(h), h, h))
             x2 = x0 + LENGTH if k % 2 == 0 else x0
             sgn = 1.0 if x2 > x else -1.0
             g("G1 X%.3f Y%.3f E%.5f" % (x2, y, abs(x2 - x) * epm))
@@ -386,7 +429,7 @@ def http_json(url, timeout=8):
 def check_printer(base, tools):
     """Read-only: are the macros present, and are all four tools loaded."""
     base = base.rstrip("/")
-    need = ["MOVE_TO_DISCARD_FILAMENT_POSITION", "INNER_PREEXTRUDE_FILAMENT",
+    need = ["MOVE_TO_DISCARD_FILAMENT_POSITION", "INNER_PREEXTRUDE_FILAMENT", "ROUGHLY_CLEAN_NOZZLE",
             "INNER_CUTOFF_BASE_DISCARD", "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD",
             "INNER_DISCARD_FILAMENT_BASE_DISCARD", "SAVE_GCODE_STATE", "RESTORE_GCODE_STATE"]
     helpd = http_json(base + "/printer/gcode/help")["result"]
@@ -488,8 +531,14 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument("--out", required=True)
         p.add_argument("--quick", action="store_true", help="short gate test: 3 treatments, 120 s level")
+        p.add_argument("--round2", action="store_true",
+                       help="second round: brush only, 5 mm retraction, later preheat, quick dock prime, combination")
+        p.add_argument("--sparse", action="store_true",
+                       help="the alternating strips only pass the time and are not measured")
+        p.add_argument("--filler-feed", type=float, default=3000.0,
+                       help="print speed of those time-passing strips, mm/min")
         p.add_argument("--treatments", default="none,dockS2,dockF0,dockF2,part2")
-        p.add_argument("--levels", default="120,300")
+        p.add_argument("--levels", default="120,240")
         p.add_argument("--long-treat", default="none,dockF2")
         p.add_argument("--tools", default="0,1,2,3")
         p.add_argument("--printer", default=None, help="Moonraker address, read-only (pre-flight check)")
@@ -513,10 +562,14 @@ def main(argv=None):
     long_treat = [x for x in a.long_treat.split(",") if x]
     if a.quick:
         treatments, levels, long_treat = ["none", "dockF2", "part2"], [120], ["none", "dockF2"]
+    if a.round2:
+        treatments = ["none", "wipe", "r5", "jit", "dockQ2", "combo"]
+        levels, long_treat = [150], list(treatments)
+        a.sparse, a.filler_feed = True, 1500.0
     for x in treatments + long_treat:
         if x not in TREAT:
             raise SystemExit("Unknown treatment: %s" % x)
-    uses = build_plan(tools, treatments, levels, long_treat)
+    uses = build_plan(tools, treatments, levels, long_treat, a.sparse, a.filler_feed)
     colors = list(PALETTE)
     if a.printer:
         info, colors = check_printer(a.printer, tools)

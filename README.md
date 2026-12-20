@@ -79,6 +79,19 @@ First strip test print (64 strips, 2026-12-20), logged the same way:
 
 The per-toolchange tables behind these numbers are in `data/`.
 
+## Second round (prepared, not printed yet)
+
+`python3 u1_prime_experiment.py gcode --round2 --template real.gcode --out test_round2` generates a 148-strip test (48 measured strips, about 44 minutes) that asks whether the prime can be avoided altogether. Each treatment is used on all four tools at two idle levels, about 50–65 s and 180–225 s:
+
+- `none`: stock start without a tower (baseline)
+- `wipe`: brush the nozzle at the station, extrude nothing
+- `r5`: 5 mm toolchange retraction instead of 10 mm
+- `jit`: preheat 16 s before the toolchange instead of 30 s
+- `dockQ2`: quicker dock prime, +2 mm
+- `combo`: brush + 5 mm retraction + 16 s preheat
+
+![Layout of the second-round strip test](docs/strip_map_round2.svg)
+
 ## Offline checks
 
 - `u1_towerless.py` on a real tower-less U1 G-code with 18 toolchanges: every toolchange de-retract was found and rewritten, and per-tool extrusion totals differ from the original only by the planned extra prime. A second run on its own output is refused.

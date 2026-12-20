@@ -108,17 +108,44 @@ def cfg_list(cfg, key, idx, default):
 
 
 def dock_block(tool, temp, length, retract, style="fast", feed=360, dwell_ms=2000,
-               clean_action=1, note=""):
+               clean_action=1, note="", fast_len=0.0):
     """G-code for priming and cleaning at the discard station next to the dock.
 
     style="stock": the machine's own INNER_PREEXTRUDE_FILAMENT macro (5 s cooling,
                    long cleaning) - slower, but the unchanged factory routine.
     style="fast":  a shorter sequence assembled from the same factory building blocks.
+    style="quick": like "fast", but the first fast_len mm (the toolchange retraction) are
+                   refilled at the normal de-retract speed, and the temperature check does
+                   not wait for the heater to settle. Not yet measured on the printer.
     """
     out = ["; TOWERLESS_DOCK_BEGIN T%d len=%.2f retract=%.2f %s" % (tool, length, retract, note)]
     if style == "stock":
         out.append("INNER_PREEXTRUDE_FILAMENT TEMP=%d LENGTH=%.2f SPEED=%d RETRACT_LENGTH=%.2f"
                    % (temp, length, feed, retract))
+    elif style == "quick":
+        quick = min(length, max(0.0, fast_len))
+        out += [
+            "SAVE_GCODE_STATE NAME=towerless",
+            "MOVE_TO_DISCARD_FILAMENT_POSITION",
+            "TEMPERATURE_WAIT SENSOR=%s MINIMUM=%d" % ("extruder" if tool == 0 else "extruder%d" % tool, temp - 5),
+            "M83",
+        ]
+        if quick > 0:
+            out.append("G1 E%.3f F1800" % quick)
+        if length - quick > 0.0005:
+            out.append("G1 E%.3f F%d" % (length - quick, feed))
+        out += [
+            "G1 E-%.3f F1800" % retract,
+            "M400",
+            "M106 S255",
+            "G4 P%d" % dwell_ms,
+            "INNER_CUTOFF_BASE_DISCARD",
+            "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD ACTION=%d" % clean_action,
+            "INNER_DISCARD_FILAMENT_BASE_DISCARD",
+            "MOVE_TO_XY_IDLE_POSITION_EXTRUDER",
+            "M400",
+            "RESTORE_GCODE_STATE NAME=towerless",
+        ]
     else:
         out += [
             "SAVE_GCODE_STATE NAME=towerless",
@@ -139,6 +166,21 @@ def dock_block(tool, temp, length, retract, style="fast", feed=360, dwell_ms=200
         ]
     out.append("; TOWERLESS_DOCK_END")
     return out
+
+
+def wipe_block(tool, note=""):
+    """Brushes the nozzle at the station next to the dock without extruding anything.
+
+    ROUGHLY_CLEAN_NOZZLE is the stock macro (move to the station + brush); afterwards the
+    tool leaves the station straight out, like after the stock cleaning in the start G-code.
+    """
+    return ["; TOWERLESS_WIPE_BEGIN T%d %s" % (tool, note),
+            "SAVE_GCODE_STATE NAME=towerless",
+            "ROUGHLY_CLEAN_NOZZLE ACTION=1",
+            "MOVE_TO_XY_IDLE_POSITION_EXTRUDER",
+            "M400",
+            "RESTORE_GCODE_STATE NAME=towerless",
+            "; TOWERLESS_WIPE_END"]
 
 
 def words(line):
@@ -280,7 +322,9 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
                         m_eff = "part"
                     if m_eff == "dock":
                         blk = dock_block(new_tool, temp, expected + extra, normal, style=dock_style,
-                                         feed=prime_feed, dwell_ms=dwell_ms,
+                                         feed=prime_feed,
+                                         dwell_ms=min(dwell_ms, 500) if dock_style == "quick" else dwell_ms,
+                                         fast_len=expected,
                                          note="idle=%.0fs extra=%.2f" % (idle, extra))
                         at = pre_idx if pre_idx is not None else i
                         insert_after[at] = blk
@@ -343,7 +387,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="U1 TowerLess post-processor")
     ap.add_argument("gcode")
     ap.add_argument("--mode", choices=["auto", "dock", "part", "off"], default="auto")
-    ap.add_argument("--dock-style", choices=["fast", "stock"], default="fast")
+    ap.add_argument("--dock-style", choices=["fast", "quick", "stock"], default="fast",
+                    help="quick is experimental: not yet measured on the printer")
     ap.add_argument("--dwell-ms", type=int, default=2000)
     ap.add_argument("--dock-min-idle", type=float, default=0.0)
     ap.add_argument("--hidden", default="Sparse infill",
