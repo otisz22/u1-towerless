@@ -2,8 +2,8 @@
 
 Multi-colour printing on the Snapmaker U1 without a prime tower: G-code post-processing tools, plus the measurement kit used to calibrate them.
 
-> **Status (2026-12-20): work in progress. Nothing here has been validated by a print yet.**
-> The code has been checked offline against real Snapmaker Orca G-code for the U1, and the timing numbers below were measured read-only on a physical U1. Processed G-code has not been printed. Treat everything as experimental.
+> **Status (2026-12-20): work in progress.**
+> The strip test has run once on a physical U1, and the fast dock prime works in the middle of a print. The strips have not been evaluated yet, and no real model has been printed with processed G-code. Treat everything as experimental.
 
 ## Why
 
@@ -18,7 +18,7 @@ The U1 already has a discard and cleaning station next to each dock, and the sto
 | `u1_towerless.py` | Post-processor. Takes G-code sliced **with the prime tower disabled** and adds idle-time-aware priming after each toolchange. |
 | `u1_prime_experiment.py` | Generates a single-layer strip test print and turns your measurements into a calibration file. |
 | `u1_swaplog.py` | Read-only Moonraker logger: active tool, live position, temperatures. |
-| `u1_swaptime.py` | Computes toolchange duration and time spent at the prime tower from a log. |
+| `u1_swaptime.py` | Computes toolchange duration, time at the prime tower and per-use idle times from a log. |
 | `u1_swapless.py` | Experimental. Lets one tool print several layers in its own region before the next tool takes over, where colours are far enough apart. Verifies its own output and writes nothing if a check fails. |
 | `OLVASSEL.md` | Hungarian notes with the step-by-step test procedure. |
 
@@ -58,15 +58,26 @@ python3 u1_towerless.py --mode dock model_sw.gcode -o model_sw_tl.gcode
 
 ## Measured so far
 
-Read-only log of a 4-colour PLA print sliced with the prime tower (67 toolchanges in the file), 2026-12-20. First 38 minutes of the print, 27 regular toolchanges, 0.5 s sampling:
+Read-only log of a 4-colour PLA print sliced with the prime tower (67 toolchanges in the file, 100.5 min print time), 2026-12-20. The log covers 88.7 minutes and 65 toolchanges, 0.5 s sampling:
 
 | | Median | Mean | Range |
 |---|---|---|---|
-| Toolchange, from lift to lowering again | 5.6 s | 5.8 s | 5.1–6.8 s |
-| Time at the prime tower after a toolchange | 10.6 s | 12.9 s | 10.3–24.0 s |
-| Total cost of one toolchange with the tower | 17.2 s | 19.4 s | |
+| Toolchange, from lift to lowering again (64 regular ones) | 5.6 s | 5.8 s | 5.0–6.9 s |
+| Time at the prime tower after a toolchange | 10.7 s | 12.2 s | 10.1–24.0 s |
+| Total cost of one toolchange with the tower | 17.2 s | 18.8 s | |
 
-6.5 of the 38 logged minutes were spent at the prime tower.
+- 14.2 of the 88.7 logged minutes (16%) were spent at the prime tower.
+- 5.87 g of the 41.29 g of filament (14%) went into the prime tower. This is calculated from the G-code, not weighed; the same calculation reproduces the slicer's per-tool totals.
+- A tool waited between 81 and 495 s (median 211 s) before it was used again.
+
+First strip test print (64 strips, 2026-12-20), logged the same way:
+
+- It ran without an error: 63 toolchanges, 64 tool uses, 16.8 minutes for the strips.
+- Plain toolchange (46 of them): median 6.1 s (4.3–6.6 s).
+- Toolchange with the fast dock prime (14 of them): median 14.7 s (13.2–17.2 s), so the dock prime adds about 8.6 s.
+- The measured strips saw idle times of 19–170 s. The strips have not been evaluated yet.
+
+The per-toolchange tables behind these numbers are in `data/`.
 
 ## Offline checks
 
@@ -77,9 +88,9 @@ Read-only log of a 4-colour PLA print sliced with the prime tower (67 toolchange
 
 ## Not done yet, known limits
 
-- No print has been made with processed G-code. The dock priming sequence is assembled from stock macros, but has not run in the middle of a print.
+- No real model has been printed with processed G-code yet. The fast dock priming sequence has run 14 times in the strip test without an error; the print quality after it has not been evaluated.
 - The default calibration curve is a placeholder, not a measurement. Run the strip test first.
-- The duration of the dock prime is not measured, so the net time saving is unknown.
+- Time: the fast dock prime adds about 8.6 s to a toolchange, while the prime tower cost about 11 s per toolchange in the logged print. `dock` mode therefore saves only about 2–3 s per toolchange; `part` mode saves the whole tower time.
 - The `u1_swapless.py` defaults `--clear-radius 8` and `--max-dz 0.6` are unmeasured placeholders. They depend on how far the nozzle tip protrudes below the rest of the toolhead.
 - `u1_swapless.py` does not merge layers where colours touch, and never changes the first layer.
 - Idle time is estimated from the G-code without acceleration.

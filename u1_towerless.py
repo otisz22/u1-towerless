@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-U1 TowerLess v0.1 - multi-colour printing on the Snapmaker U1 without a prime tower.
+U1 TowerLess v0.2 - multi-colour printing on the Snapmaker U1 without a prime tower.
 
 Post-processor for G-code sliced by Snapmaker Orca (2.4.x) with the prime tower
 DISABLED. At every toolchange it:
@@ -43,7 +43,7 @@ import os
 import re
 import sys
 
-VERSION = "0.1"
+VERSION = "0.2"
 MARK = "; TOWERLESS v"
 
 RE_T = re.compile(r'^T(\d+)\s*$')
@@ -133,6 +133,7 @@ def dock_block(tool, temp, length, retract, style="fast", feed=360, dwell_ms=200
             "INNER_CUTOFF_BASE_DISCARD",
             "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD ACTION=%d" % clean_action,
             "INNER_DISCARD_FILAMENT_BASE_DISCARD",
+            "MOVE_TO_XY_IDLE_POSITION_EXTRUDER",   # leave the station straight out, like the stock macro
             "M400",
             "RESTORE_GCODE_STATE NAME=towerless",
         ]

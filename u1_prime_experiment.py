@@ -126,6 +126,10 @@ def build_plan(tools, treatments, levels, long_treat):
         cand = [j for j in range(p + 1, i) if uses[j]["start_s"] <= u["start_s"] - 30.0]
         if cand:
             uses[max(cand)]["preheat"].append(u["tool"])
+        elif p >= 0 and p + 1 < i:
+            # used again within the preheat time: reheat right away, so the tool does not
+            # cool down through a short pause
+            uses[p + 1]["preheat"].append(u["tool"])
         prev_use[u["tool"]] = i
     return uses
 
@@ -294,6 +298,10 @@ def gen_gcode(uses, tpl_lines):
             g("T%d" % t)
             if t != initial:
                 g("SM_PRINT_PREEXTRUDE_FILAMENT INDEX=%d" % t)
+            if not first_use:
+                # safety net: never start a strip with a tool that is still heating up
+                g("TEMPERATURE_WAIT SENSOR=%s MINIMUM=%d" % (
+                    "extruder" if t == 0 else "extruder%d" % t, temp(t) - 5))
             if d["kind"] == "dock" and not first_use:
                 for b in dock_block(t, temp(t), rtc(t) + d["extra"], rn(t), style=d["style"],
                                     note="experiment %s" % u["treat"]):
