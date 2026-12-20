@@ -1,0 +1,65 @@
+strip,tool,treatment,level,class,est_gap_mm,note
+1,1,first,warm,first,0,"first use, not evaluated"
+2,2,first,warm,first,0,"first use, not evaluated"
+3,3,first,warm,first,0,"first use, not evaluated"
+4,4,first,warm,first,0,"first use, not evaluated"
+5,1,none,rr,knot,0,small knot + ~1-2 mm thin start
+6,2,none,rr,flare,0,
+7,3,none,rr,flare,0,
+8,4,none,rr,clean,0,
+9,1,dockF2,rr,gap,1.0,small notch
+10,2,dockF2,rr,gap,3.5,
+11,3,dockF2,rr,clean,0,
+12,4,dockF2,rr,gap,2.0,
+13,1,part2,rr,blob,0,"blob at the start, ~4-6 mm long"
+14,2,part2,rr,blob,0,"blob at the start, ~4-6 mm long"
+15,3,part2,rr,blob,0,"blob at the start, ~4-6 mm long"
+16,4,part2,rr,blob,0,"blob at the start, ~4-6 mm long"
+17,1,filler,pair,clean,0,"no gap (filler, no prime)"
+18,2,filler,pair,clean,0,"no gap (filler, no prime)"
+19,1,none,pair,clean,0,thin tail
+20,2,dockF2,pair,gap,3.0,
+21,1,part2,pair,blob,0,"blob at the start, ~4-6 mm long"
+22,2,none,pair,clean,0,
+23,3,none,long,flare,0,~1.5 mm slit a few mm in
+24,4,none,long,clean,0,
+25,3,filler,pair,clean,0,"no gap (filler, no prime)"
+26,4,filler,pair,clean,0,"no gap (filler, no prime)"
+27,3,none,pair,flare,0,
+28,4,dockF2,pair,clean,0,
+29,3,part2,pair,blob,0,"blob at the start, ~4-6 mm long"
+30,4,none,pair,clean,0,
+31,1,none,long,clean,0,black string trail along the approach
+32,2,none,long,flare,0,
+33,1,filler,pair,clean,0,"no gap (filler, no prime)"
+34,2,filler,pair,clean,0,"no gap (filler, no prime)"
+35,1,none,pair,clean,0,
+36,2,dockF2,pair,gap,1.0,notch + lump
+37,1,part2,pair,blob,0,"blob at the start, ~4-6 mm long"
+38,2,none,pair,clean,0,
+39,3,dockF2,long,clean,0,
+40,4,dockF2,long,string,0,string at the corner
+41,3,filler,pair,clean,0,"no gap (filler, no prime)"
+42,4,filler,pair,clean,0,"no gap (filler, no prime)"
+43,3,none,pair,flare,0,small lump
+44,4,dockF2,pair,clean,0,
+45,3,part2,pair,blob,0,"blob at the start, ~4-6 mm long"
+46,4,none,pair,clean,0,
+47,1,dockF2,long,gap,1.5,notch
+48,2,dockF2,long,gap,3.0,
+49,1,filler,pair,clean,0,"no gap (filler, no prime)"
+50,2,filler,pair,clean,0,"no gap (filler, no prime)"
+51,1,none,pair,clean,0,frame slightly blurred
+52,2,dockF2,pair,string,0,white string loop at the start
+53,1,part2,pair,blob,0,"blob at the start, ~4-6 mm long"
+54,2,none,pair,flare,0,
+55,3,part2,long,blob,0,"blob at the start, ~4-6 mm long"
+56,4,part2,long,blob,0,"blob at the start, ~4-6 mm long"
+57,3,filler,pair,clean,0,"no gap (filler, no prime)"
+58,4,filler,pair,clean,0,"no gap (filler, no prime)"
+59,3,none,pair,flare,0,
+60,4,dockF2,pair,string,0,curl + break of first line ~7 mm in
+61,3,part2,pair,blob,0,"blob at the start, ~4-6 mm long"
+62,4,none,pair,clean,0,
+63,1,part2,long,blob,0,"blob at the start, ~4-6 mm long"
+64,2,part2,long,blob,0,"blob at the start, ~4-6 mm long"

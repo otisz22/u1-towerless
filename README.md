@@ -120,3 +120,12 @@ Printing several layers per tool before swapping (interlayer tool clustering) wa
 ## License
 
 MIT, see `LICENSE`.
+
+## Lab notes and the savings estimator
+
+- [`LAB_NOTES.md`](LAB_NOTES.md): every measurement so far (tower cost, two strip-test rounds), with data files and pictures.
+- `u1_savings.py`: reads a sliced G-code file and reports how much filament goes into the prime tower (computed from the file) and an estimate of the time spent there (toolchanges x a measured per-toolchange value, 11.2 s by default).
+
+      python3 u1_savings.py model.gcode
+
+- `tools/analyze_strip_log.py`: the per-treatment timing table for a strip test, from the logger's raw file and the plan (its output labels are in Hungarian for now).

@@ -1,0 +1,49 @@
+strip,tool,treatment,level,class,est_gap_mm,note
+5,1,none,rr,knot,0,small knot at the start
+6,2,none,rr,clean,0,
+7,3,none,rr,gap,14,blob + first line thin/missing ~14 mm; likely carry-over from the starved first use (strip 3)
+8,4,none,rr,gap,8.5,first line missing ~8-9 mm; likely carry-over from the starved first use (strip 4)
+9,1,wipe,rr,clean,0,
+10,2,wipe,rr,clean,0,
+11,3,wipe,rr,blob,0,big lumpy blob at the start
+12,4,wipe,rr,clean,0,
+13,1,r5,rr,clean,0,tiny knot
+14,2,r5,rr,clean,0,
+15,3,r5,rr,flare,0,bulge
+16,4,r5,rr,clean,0,
+17,1,jit,rr,clean,0,
+18,2,jit,rr,clean,0,
+19,3,jit,rr,flare,0,bulge
+20,4,jit,rr,clean,0,
+21,1,dockQ2,rr,clean,0,
+22,2,dockQ2,rr,clean,0,
+23,3,dockQ2,rr,blob,0,lump near the start
+24,4,dockQ2,rr,string,0,string loop ~8 mm in + curl
+25,1,combo,rr,defect,0,small defect ~8 mm in
+26,2,combo,rr,clean,0,
+27,3,combo,rr,flare,0,small bulge
+28,4,combo,rr,clean,0,
+37,3,none,long,flare,0,small bulge
+38,4,none,long,clean,0,
+47,1,none,long,clean,0,
+48,2,none,long,clean,0,
+57,3,wipe,long,blob,0,blob + slit: first line thin for ~12-14 mm
+58,4,wipe,long,clean,0,
+67,1,wipe,long,string,0,small string at the start
+68,2,wipe,long,clean,0,
+77,3,r5,long,flare,0,bulge
+78,4,r5,long,clean,0,
+87,1,r5,long,clean,0,small knot
+88,2,r5,long,clean,0,yellow smear from T2 further along
+97,3,jit,long,flare,0,bulge
+98,4,jit,long,clean,0,
+107,1,jit,long,clean,0,
+108,2,jit,long,clean,0,
+117,3,dockQ2,long,blob,0,bulge + blob on a string
+118,4,dockQ2,long,string,0,knot + curl ~14 mm in
+127,1,dockQ2,long,defect,0,tear/blob ~25-30 mm in
+128,2,dockQ2,long,defect,0,lump ~13 mm in
+137,3,combo,long,flare,0,small bulge + string
+138,4,combo,long,clean,0,hair across
+147,1,combo,long,clean,0,"dark frame, low confidence"
+148,2,combo,long,clean,0,
