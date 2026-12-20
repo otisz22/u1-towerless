@@ -1,26 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-U1 SwapLess v0.1 - tobb reteg egy fejjel, kevesebb fejcsere (retegkozi csoportositas).
+U1 SwapLess v0.1 - several layers per tool, fewer toolchanges (interlayer tool clustering).
 
-Torony nelkul szeletelt Snapmaker Orca 2.4.x G-kodot rendez at: ahol a szinek a
-talcan egymastol tavol vannak (tobb alkatresz egy talcan), ott egy fej tobb
-reteget nyomtat egymas utan, es csak utana cserel. A modszer alapja:
+Reorders Snapmaker Orca 2.4.x G-code sliced without a prime tower: where the colours
+are far apart on the bed (several parts on one plate), one tool prints several
+layers in a row and only then hands over. The method follows
 Petsiuk et al., "Tool change reduction for multicolor FFF through interlayer
 tool clustering", Rapid Prototyping Journal, 2024.
 
-Biztonsag:
-  - ket szin csak akkor vonhato ossze, ha a nyomvonalaik legalabb --clear-radius
-    mm-re vannak egymastol az ablak minden retegeben,
-  - az ablakon beluli magassagkulonbseg legfeljebb --max-dz mm,
-  - az alacsonyabban dolgozo fej minden atallasnal az ablak teteje fole emel,
-  - a vegen a program ujra vegigszimulalja a kimenetet, es csak akkor ir fajlt,
-    ha minden extrudalas megegyezik az eredetivel es egy atallas sem megy a mar
-    kinyomtatott anyag szintje ala.
-A --clear-radius es a --max-dz alapertekei NEM MERT, ovatos ertekek.
+Safety:
+  - two colours are only merged if their toolpaths stay at least --clear-radius mm
+    apart in every layer of the window,
+  - the height difference inside a window is at most --max-dz mm,
+  - a tool working lower lifts above the top of the window for every travel that
+    passes near another colour,
+  - at the end the program simulates its own output again, and only writes a file if
+    every extrusion matches the original and no travel passes close to higher,
+    already printed material.
+The defaults of --clear-radius and --max-dz are UNMEASURED, cautious values.
 
-  python3 u1_swapless.py --batch 3 modell.gcode        -> modell_swapless.gcode
-  python3 u1_towerless.py modell_swapless.gcode        (utana a prime-kezeles)
+  python3 u1_swapless.py --batch 3 model.gcode        -> model_swapless.gcode
+  python3 u1_towerless.py model_swapless.gcode        (priming afterwards)
 """
 import argparse
 import collections
@@ -64,7 +65,7 @@ class Chunk(object):
 
 
 def crosses(x0, y0, x1, y1, foreign, cell):
-    """Igaz, ha az atallas mas szin (magasabb) anyaganak kozeleben halad el."""
+    """True if the travel passes close to (higher) material of another colour."""
     if foreign is None or x0 is None or x1 is None:
         return True
     d = math.hypot(x1 - x0, y1 - y0)
@@ -76,14 +77,14 @@ def crosses(x0, y0, x1, y1, foreign, cell):
 
 
 def parse(lines, b0, b1, initial, cell):
-    """A torzset (b0..b1) retegekre es (reteg, fej) darabokra bontja."""
+    """Splits the body (b0..b1) into layers and (layer, tool) chunks."""
     layers = []           # dict(z, lc)
     chunks = []
     cur = initial
     state = dict(fan_s=None, fan_p=None, accel=None)
     pend, nxt_obj, last_xy = [], None, None
-    ch = None             # eppen epulo darab (core fazis)
-    prev = None           # utolso lezart darab (kilepo visszahuzas / torles ide megy)
+    ch = None             # chunk being built (core phase)
+    prev = None           # last closed chunk (the exit retraction / wipe goes here)
     in_change = False
     in_wipe = False
     init_ret = 0.0
@@ -163,13 +164,13 @@ def parse(lines, b0, b1, initial, cell):
                 return
             if e > 0:
                 if not layers:
-                    raise SystemExit("HIBA: extrudalas az elso ;LAYER_CHANGE elott.")
+                    raise SystemExit("ERROR: extrusion before the first ;LAYER_CHANGE.")
                 ch = Chunk(len(layers) - 1, cur, layers[-1]["z"])
                 ch.pre, ch.xy, ch.obj = list(pend), last_xy, nxt_obj
                 ch.fan, ch.accel = (state["fan_s"], state["fan_p"]), state["accel"]
                 del pend[:]
                 pos[0], pos[1] = last_xy if last_xy else (None, None)
-                if xy:      # visszatolas nelkul indul: ez mar a mag elso sora
+                if xy:      # starts without a de-retract: this is already the first core line
                     core_line(ln)
             return
         if ln.strip():
@@ -238,7 +239,7 @@ def parse(lines, b0, b1, initial, cell):
 
 
 def plan(layers, chunks, batch, max_dz, single, initial, skip_clear=False):
-    """Ablakok es a darabok uj sorrendje."""
+    """Windows and the new order of the chunks."""
     by = collections.defaultdict(list)
     for c in chunks:
         by[(c.layer, c.tool)].append(c)
@@ -306,7 +307,7 @@ def plan(layers, chunks, batch, max_dz, single, initial, skip_clear=False):
                     for c in by.get((j, t), []):
                         c.foreign = f
         if j0 == j1:
-            # egyretegu ablak: az eredeti sorrend marad
+            # single-layer window: the original order is kept
             order = []
             for c in chunks:
                 if c.layer == j0 and c.tool not in order:
@@ -342,7 +343,7 @@ def emit(layers, seq, init_ret, cfg, initial, hop, cell):
     fan, accel = [None, None], None
     max_layer, top_z = -1, 0.0
     swaps = 0
-    # eloremelegites helye: a csere elott legalabb 30 mp-cel
+    # where to preheat: at least 30 s before the toolchange
     preheat_at = collections.defaultdict(list)
     last_use = {}
     for i, c in enumerate(seq):
@@ -384,7 +385,7 @@ def emit(layers, seq, init_ret, cfg, initial, hop, cell):
         top_z = max(top_z, c.z)
         below = c.z < top_z - 1e-6
         safe = top_z + hop
-        g("; SWAPLESS reteg %d T%d z=%s%s" % (c.layer + 1, c.tool, fmt(c.z), " (lent)" if below else ""))
+        g("; SWAPLESS layer %d T%d z=%s%s" % (c.layer + 1, c.tool, fmt(c.z), " (lower)" if below else ""))
         for ln in c.pre:
             g(ln)
         if c.fan[1] is not None and fan[1] != c.fan[1]:
@@ -406,7 +407,7 @@ def emit(layers, seq, init_ret, cfg, initial, hop, cell):
         if retr[cur] > 1e-4:
             g("G1 E%s F1800" % fmt(retr[cur]))
             retr[cur] = 0.0
-        # mag: a "lent" dolgozo darab atallasai az ablak teteje fole emelnek
+        # core: travels of a chunk working "lower" lift above the top of the window
         cz, modal_f, dirty = c.z, None, False
         px, py = c.xy if c.xy else (None, None)
         for ln in c.core:
@@ -446,7 +447,7 @@ def emit(layers, seq, init_ret, cfg, initial, hop, cell):
                 if has_f:
                     dirty = False
             elif e == 0 and "Z" in w and not xy:
-                pass        # a sajat Z-kezelesunk valtja ki
+                pass        # replaced by our own Z handling
             else:
                 g(ln)
                 if has_f:
@@ -456,7 +457,7 @@ def emit(layers, seq, init_ret, cfg, initial, hop, cell):
             px, py = nx, ny
         if below and cz > c.z + 1e-6:
             g("G1 Z%s F30000" % fmt(c.z))
-        # kilepes: visszahuzas + az eredeti torlo mozgas
+        # exit: retraction + the original wipe move
         nxt_swap = (i + 1 < len(seq) and seq[i + 1].tool != cur)
         r_out = rtc(cur) if nxt_swap else rn(cur)
         wsum = 0.0
@@ -475,7 +476,7 @@ def emit(layers, seq, init_ret, cfg, initial, hop, cell):
 
 
 def simulate(lines, b0, b1, initial, cell):
-    """Extrudalasok (fej, z, sor) es biztonsagi allapot a torzsben."""
+    """Extrusions (tool, z, line) and safety state in the body."""
     cur, z, rel = initial, 0.0, False
     H = {}
     x = y = None
@@ -534,17 +535,17 @@ def simulate(lines, b0, b1, initial, cell):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="U1 SwapLess: tobb reteg egy fejjel")
+    ap = argparse.ArgumentParser(description="U1 SwapLess: several layers per tool")
     ap.add_argument("gcode")
-    ap.add_argument("--batch", type=int, default=3, help="legfeljebb ennyi reteg egy fejjel")
-    ap.add_argument("--max-dz", type=float, default=0.6, help="megengedett magassagkulonbseg, mm")
-    ap.add_argument("--clear-radius", type=float, default=8.0, help="szinek kozti minimalis tavolsag, mm")
-    ap.add_argument("--single", type=int, default=1, help="ennyi elso reteg marad valtozatlan sorrendben")
-    ap.add_argument("--hop", type=float, default=0.6, help="emeles az ablak teteje fole atallaskor, mm")
+    ap.add_argument("--batch", type=int, default=3, help="at most this many layers per tool")
+    ap.add_argument("--max-dz", type=float, default=0.6, help="allowed height difference, mm")
+    ap.add_argument("--clear-radius", type=float, default=8.0, help="minimum distance between colours, mm")
+    ap.add_argument("--single", type=int, default=1, help="this many first layers keep their original order")
+    ap.add_argument("--hop", type=float, default=0.6, help="lift above the top of the window for travels, mm")
     ap.add_argument("--swap-time", type=float, default=6.0,
-                    help="egy fejcsere ideje mp-ben (mert: median 5.6, 2026-12-20)")
+                    help="duration of one toolchange in s (measured: median 5.6, 2026-12-20)")
     ap.add_argument("--unsafe-skip-clearance", action="store_true",
-                    help="CSAK programteszthez: a szinek tavolsagat nem ellenorzi. Ilyen fajlt TILOS nyomtatni.")
+                    help="ONLY for testing the program: skips the colour distance check. NEVER print such a file.")
     ap.add_argument("-o", "--out", default=None)
     a = ap.parse_args(argv)
 
@@ -558,13 +559,13 @@ def main(argv=None):
         if m:
             cfg[m.group(1)] = m.group(2)
     if any(ln.startswith(MARK) or ln.startswith("; TOWERLESS v") for ln in lines):
-        raise SystemExit("HIBA: a fajl mar at van dolgozva. A SwapLess az eredeti G-kodon fusson, a TowerLess utana.")
+        raise SystemExit("ERROR: the file has already been processed. Run SwapLess on the original G-code and TowerLess afterwards.")
     if cfg.get("enable_prime_tower", "0").strip() == "1":
-        raise SystemExit("HIBA: bekapcsolt prime toronnyal szeletelt fajl. Szeletelj torony nelkul.")
+        raise SystemExit("ERROR: the file was sliced with the prime tower enabled. Slice without the tower.")
     if cfg.get("use_relative_e_distances", "1").strip() != "1":
-        raise SystemExit("HIBA: nem relativ extrudalasu fajl.")
+        raise SystemExit("ERROR: the file does not use relative extrusion.")
     if cfg.get("print_sequence", "by layer").strip() != "by layer":
-        raise SystemExit("HIBA: csak 'by layer' nyomtatasi sorrendu fajlt kezelek.")
+        raise SystemExit("ERROR: only files with the 'by layer' print sequence are supported.")
     b0 = next(i for i, ln in enumerate(lines) if ln.startswith(";LAYER_CHANGE"))
     pe = max(i for i, ln in enumerate(lines) if ln.startswith("PRINT_END"))
     b1 = max(i for i in range(pe) if lines[i].startswith(";TYPE:Custom"))
@@ -588,11 +589,11 @@ def main(argv=None):
     swaps0 = sum(1 for i in range(1, len(chunks)) if chunks[i].tool != chunks[i - 1].tool)
     merged = sum(1 for (j0, j1) in windows if j1 > j0)
     print("SwapLess v%s" % VERSION)
-    print("  retegek: %d | (reteg, fej) darabok: %d | osszevont ablakok: %d / %d" % (
+    print("  layers: %d | (layer, tool) chunks: %d | merged windows: %d / %d" % (
         len(layers), len(chunks), merged, len(windows)))
     if blocked and a.batch > 1:
-        print("  %d retegnel nem lehetett osszevonni: a szinek tul kozel vannak egymashoz, vagy tul nagy a szintkulonbseg." % blocked)
-    print("  fejcsere: %d -> %d  (%.1fx kevesebb, kb. %.0f perc megtakaritas %.0f mp/csere mellett)" % (
+        print("  %d layers could not be merged: the colours are too close to each other, or the height difference is too large." % blocked)
+    print("  toolchanges: %d -> %d  (%.1fx fewer, about %.0f min saved at %.0f s per toolchange)" % (
         swaps0, swaps, (swaps0 / float(swaps)) if swaps else 0.0, (swaps0 - swaps) * a.swap_time / 60.0,
         a.swap_time))
     ok = True
@@ -600,33 +601,33 @@ def main(argv=None):
         ok = False
         miss = sum((e0 - e1).values())
         extra = sum((e1 - e0).values())
-        print("  HIBA: az extrudalasok nem egyeznek (hianyzik %d, tobblet %d)." % (miss, extra))
+        print("  ERROR: the extrusions do not match (missing %d, extra %d)." % (miss, extra))
     else:
-        print("  ellenorzes: mind a %d extrudalo mozgas megegyezik (fej, magassag, utvonal)." % sum(e0.values()))
+        print("  check: all %d extruding moves match (tool, height, path)." % sum(e0.values()))
     if bad1 > bad0:
         ok = False
-        print("  HIBA: visszahuzasi allapot-hiba a kimenetben (%d, az eredetiben %d)." % (bad1, bad0))
+        print("  ERROR: retraction state error in the output (%d, in the original %d)." % (bad1, bad0))
     if t1 > max(t0, 0.0) + 1e-6:
         ok = False
-        print("  HIBA: atallas magasabb anyag kozeleben, %.3f mm-rel alatta (az eredetiben %.3f)." % (t1, t0))
+        print("  ERROR: travel close to higher material, %.3f mm below it (in the original %.3f)." % (t1, t0))
     else:
-        print("  ellenorzes: egy atallas sem halad el nala magasabb anyag kozeleben.")
+        print("  check: no travel passes close to material that is higher than the nozzle.")
     if d1 > a.max_dz + 1e-6:
         ok = False
-        print("  HIBA: nyomtatas %.3f mm-rel a legmagasabb szint alatt (megengedett %.3f)." % (d1, a.max_dz))
+        print("  ERROR: printing %.3f mm below the highest level (allowed %.3f)." % (d1, a.max_dz))
     else:
-        print("  legnagyobb magassagkulonbseg nyomtatas kozben: %.2f mm (megengedett %.2f)." % (d1, a.max_dz))
+        print("  largest height difference while printing: %.2f mm (allowed %.2f)." % (d1, a.max_dz))
     if not ok:
-        raise SystemExit("NEM irtam fajlt: az ellenorzes hibat talalt.")
+        raise SystemExit("NO file written: the verification found an error.")
     dst = a.out or re.sub(r'(\.gcode)?$', '_swapless.gcode', a.gcode, 1)
     if a.unsafe_skip_clearance:
-        dst = re.sub(r'\.gcode$', '_NE_NYOMTASD_TESZT.gcode', dst)
-        out.insert(b0, "; !!! SWAPLESS PROGRAMTESZT - a tavolsag-ellenorzes ki volt kapcsolva, NE NYOMTASD !!!")
+        dst = re.sub(r'\.gcode$', '_DO_NOT_PRINT_TEST.gcode', dst)
+        out.insert(b0, "; !!! SWAPLESS PROGRAM TEST - the distance check was switched off, DO NOT PRINT !!!")
     with open(dst, "w", encoding="utf-8", newline="") as f:
         f.write(nl.join(out))
-    print("  kimenet: %s" % dst)
-    print("  FIGYELEM: a --clear-radius (%s mm) es a --max-dz (%s mm) nem mert alapertek; nyomtatas elott "
-          "merd le a fej geometriajat." % (fmt(a.clear_radius), fmt(a.max_dz)))
+    print("  output: %s" % dst)
+    print("  WARNING: --clear-radius (%s mm) and --max-dz (%s mm) are unmeasured defaults; measure the "
+          "toolhead geometry before printing." % (fmt(a.clear_radius), fmt(a.max_dz)))
     return 0
 
 

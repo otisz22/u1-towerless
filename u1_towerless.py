@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-U1 TowerLess v0.1 - prime torony nelkuli tobbszinu nyomtatas a Snapmaker U1-en.
+U1 TowerLess v0.1 - multi-colour printing on the Snapmaker U1 without a prime tower.
 
-Utofeldolgozo a Snapmaker Orca (2.4.x) altal, KIKAPCSOLT prime toronnyal
-szeletelt G-kodra. Minden fejcserenel:
-  1. megbecsuli, mennyi ideig allt a most felvett fej (allasido),
-  2. a kalibracios gorbebol kiszamolja a szukseges plusz prime-ot,
-  3. es eldonti, hova keruljon:
-     - "part": a darabon belul, ha a csere utani elso elem rejtett (kitoltes),
-     - "dock": a gep sajat, dokk melletti kidobo/tisztito allomasan
-               (MOVE_TO_DISCARD_FILAMENT_POSITION + a gyari tisztito makrok),
-               igy a furat tiszta es nyomas alatt van, mire a darabhoz er.
+Post-processor for G-code sliced by Snapmaker Orca (2.4.x) with the prime tower
+DISABLED. At every toolchange it:
+  1. estimates how long the tool being picked up has been idle,
+  2. reads the extra prime it needs from the calibration curve,
+  3. and decides where that prime goes:
+     - "part": inside the part, if the first feature after the change is hidden (infill),
+     - "dock": at the machine's own discard/cleaning station next to the dock
+               (MOVE_TO_DISCARD_FILAMENT_POSITION + the stock cleaning macros),
+               so the nozzle is clean and under pressure when it reaches the part.
 
-A szerkezet, amire epit (valodi U1-es G-kodbol ellenorizve, 2026-12-20):
+The structure it relies on (checked against real U1 G-code, 2026-12-20):
   ; filament end gcode
   M104 S70 T1 ; ... ;cooldown
   ; Change Tool1 -> Tool0 (layer 1)
@@ -25,15 +25,15 @@ A szerkezet, amire epit (valodi U1-es G-kodbol ellenorizve, 2026-12-20):
   G90
   M106 ...
   G1 Z.. / G1 X.. Y.. / G1 Z..
-  G1 E10 F1800          <- a fejcsere-visszahuzas visszatolasa
+  G1 E10 F1800          <- de-retract of the toolchange retraction
   ;TYPE:Inner wall
 
-Hasznalat:
-  python3 u1_towerless.py fajl.gcode                 -> fajl_towerless.gcode
-  python3 u1_towerless.py --mode dock fajl.gcode
-  python3 u1_towerless.py --cal kalibracio.json fajl.gcode
-  python3 u1_towerless.py --inplace fajl.gcode       (Orca utofeldolgozo-szkriptkent)
-Csak a Python alapkonyvtarat hasznalja.
+Usage:
+  python3 u1_towerless.py file.gcode                 -> file_towerless.gcode
+  python3 u1_towerless.py --mode dock file.gcode
+  python3 u1_towerless.py --cal calibration.json file.gcode
+  python3 u1_towerless.py --inplace file.gcode       (as an Orca post-processing script)
+Uses the Python standard library only.
 """
 import argparse
 import csv
@@ -53,14 +53,14 @@ RE_TYPE = re.compile(r'^;TYPE:(.+?)\s*$')
 RE_CFG = re.compile(r'^; ([a-zA-Z_0-9]+) = (.*)$')
 RE_M104 = re.compile(r'^M104 S(\d+) T(\d+)')
 
-MOVES = ("G0 ", "G1 ", "G2 ", "G3 ")  # ivek hurhosszal becsulve
+MOVES = ("G0 ", "G1 ", "G2 ", "G3 ")  # arcs are estimated by their chord length
 FIL_AREA = math.pi * (1.75 / 2.0) ** 2  # mm2
 
-# NEM MERT alapertekek: csak arra valok, hogy a program kalibracio nelkul is
-# fusson. A valodi gorbet az u1_prime_experiment.py "analyze" lepese irja.
+# UNMEASURED defaults: they only let the program run without a calibration.
+# The real curve is written by the "analyze" step of u1_prime_experiment.py.
 DEFAULT_CAL = {
     "source": "default-unmeasured",
-    "swap_time_s": 6.0,   # mert: 2026-12-20, 27 csere, median 5.6 mp (u1_swaptime.py)
+    "swap_time_s": 6.0,   # measured 2026-12-20: 27 toolchanges, median 5.6 s (u1_swaptime.py)
     "prime_feed": 360,
     "points": [[0, 0.0], [30, 0.5], [120, 1.5], [300, 3.0]],
     "per_tool": {},
@@ -77,7 +77,7 @@ def load_cal(path):
 
 
 def cal_extra(cal, idle_s, tool):
-    """Plusz prime (mm szal) az allasido fuggvenyeben, linearis interpolacioval."""
+    """Extra prime (mm of filament) as a function of idle time, linearly interpolated."""
     pts = cal.get("per_tool", {}).get(str(tool)) or cal["points"]
     pts = sorted((float(a), float(b)) for a, b in pts)
     if idle_s <= pts[0][0]:
@@ -109,11 +109,11 @@ def cfg_list(cfg, key, idx, default):
 
 def dock_block(tool, temp, length, retract, style="fast", feed=360, dwell_ms=2000,
                clean_action=1, note=""):
-    """A dokk melletti kidobo allomason vegzett prime + tisztitas G-kodja.
+    """G-code for priming and cleaning at the discard station next to the dock.
 
-    style="stock": a gep sajat INNER_PREEXTRUDE_FILAMENT makroja (5 mp hutes,
-                   hosszu tisztitas) - lassabb, de valtozatlan gyari rutin.
-    style="fast":  ugyanazokbol a gyari epitokovekbol osszerakott rovidebb sor.
+    style="stock": the machine's own INNER_PREEXTRUDE_FILAMENT macro (5 s cooling,
+                   long cleaning) - slower, but the unchanged factory routine.
+    style="fast":  a shorter sequence assembled from the same factory building blocks.
     """
     out = ["; TOWERLESS_DOCK_BEGIN T%d len=%.2f retract=%.2f %s" % (tool, length, retract, note)]
     if style == "stock":
@@ -147,25 +147,25 @@ def words(line):
 
 def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",),
             dwell_ms=2000, dock_min_idle=0.0, force=False):
-    """Visszaadja: (uj_sorok, rekordok, osszegzes)."""
+    """Returns (new_lines, records, summary)."""
     cfg = {}
     for ln in lines:
         m = RE_CFG.match(ln)
         if m:
             cfg[m.group(1)] = m.group(2)
     if any(ln.startswith(MARK) for ln in lines):
-        raise SystemExit("HIBA: ez a fajl mar at van dolgozva (TOWERLESS jelolo van benne).")
+        raise SystemExit("ERROR: this file has already been processed (it contains a TOWERLESS marker).")
     if cfg.get("use_relative_e_distances", "1").strip() != "1":
-        raise SystemExit("HIBA: a fajl nem relativ extrudalast hasznal, ezt nem kezelem.")
+        raise SystemExit("ERROR: the file does not use relative extrusion; that is not supported.")
     tower_on = cfg.get("enable_prime_tower", "0").strip() == "1"
     if tower_on and not force:
-        raise SystemExit("HIBA: a fajl BEKAPCSOLT prime toronnyal keszult. Szeletelj torony "
-                         "nelkul (enable_prime_tower = 0), vagy hasznald a --force kapcsolot.")
+        raise SystemExit("ERROR: the file was sliced with the prime tower ENABLED. Slice without the "
+                         "tower (enable_prime_tower = 0), or use --force.")
 
     try:
         body_start = next(i for i, ln in enumerate(lines) if ln.startswith(";LAYER_CHANGE"))
     except StopIteration:
-        raise SystemExit("HIBA: nincs ;LAYER_CHANGE a fajlban - nem Orca G-kod?")
+        raise SystemExit("ERROR: no ;LAYER_CHANGE in the file - is this Orca G-code?")
     body_end = len(lines)
     for i in range(len(lines) - 1, body_start, -1):
         if lines[i].startswith("PRINT_END") or lines[i].startswith("; EXECUTABLE_BLOCK_END"):
@@ -173,7 +173,7 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
     swap_time = float(cal.get("swap_time_s", 6.0))
     prime_feed = int(cal.get("prime_feed", 360))
 
-    # kezdo fej: az utolso T a torzs elott
+    # initial tool: the last T before the body
     cur = 0
     for ln in lines[:body_start]:
         m = RE_T.match(ln)
@@ -183,12 +183,12 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
     pos = [None, None, None]
     feed = 3000.0
     clock = 0.0
-    net = {}           # fejenkent: a "feltoltott" allapothoz kepesti E (<= 0)
-    last_ext = {}      # fejenkent: az utolso valodi extrudalas ideje
+    net = {}           # per tool: E relative to the "primed" state (<= 0)
+    last_ext = {}      # per tool: time of the last real extrusion
     last_ext[cur] = 0.0
     records = []
-    insert_after = {}  # sorindex -> beszurando sorok
-    replace = {}       # sorindex -> uj sor
+    insert_after = {}  # line index -> lines to insert
+    replace = {}       # line index -> new line
     layer = 0
 
     i = body_start
@@ -230,14 +230,14 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
                 rec = {"line": i + 1, "layer": layer, "from": cur, "to": new_tool,
                        "idle_s": None, "extra_mm": 0.0, "mode": "skip", "first_type": "",
                        "note": ""}
-                # homerseklet a csereblokkbol
+                # temperature from the toolchange block
                 temp = None
                 for j in range(i - 1, max(body_start, i - 12), -1):
                     mm = RE_M104.match(lines[j])
                     if mm and int(mm.group(2)) == new_tool:
                         temp = int(mm.group(1))
                         break
-                # elore: preextrude sor, visszatolas, elso elem
+                # look ahead: pre-extrude line, de-retract, first feature
                 pre_idx = i + 1 if lines[i + 1].startswith("SM_PRINT_PREEXTRUDE_FILAMENT") else None
                 deret_idx, deret_val, first_type = None, None, ""
                 for j in range(i + 1, min(body_end, i + 120)):
@@ -259,14 +259,14 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
                 expected = -net.get(new_tool, 0.0)
                 normal = cfg_list(cfg, "retraction_length", new_tool, 1.5)
                 if new_tool not in last_ext:
-                    rec["note"] = "elso hasznalat - a gep sajat elo-extrudalasa intezi"
+                    rec["note"] = "first use - handled by the machine's own pre-extrusion"
                 elif temp is None:
-                    rec["note"] = "nem talaltam a fej homersekletet a csereblokkban"
+                    rec["note"] = "tool temperature not found in the toolchange block"
                 elif deret_idx is None or abs(deret_val - expected) > 0.25:
-                    rec["note"] = "a visszatolas nem azonosithato (vart %.2f, talalt %s)" % (
+                    rec["note"] = "de-retract could not be identified (expected %.2f, found %s)" % (
                         expected, "-" if deret_val is None else "%.2f" % deret_val)
                 elif expected < normal + 0.5:
-                    rec["note"] = "nincs fejcsere-visszahuzas (%.2f mm)" % expected
+                    rec["note"] = "no toolchange retraction (%.2f mm)" % expected
                 else:
                     idle = clock - last_ext[new_tool] + swap_time
                     extra = cal_extra(cal, idle, new_tool)
@@ -283,7 +283,7 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
                                          note="idle=%.0fs extra=%.2f" % (idle, extra))
                         at = pre_idx if pre_idx is not None else i
                         insert_after[at] = blk
-                        replace[deret_idx] = "G1 E%.3f F1800 ; TOWERLESS (dokk utan)" % normal
+                        replace[deret_idx] = "G1 E%.3f F1800 ; TOWERLESS (after dock)" % normal
                         rec["mode"] = "dock"
                     elif m_eff == "part":
                         if extra > 0.0005:
@@ -325,7 +325,7 @@ def process(lines, cal, mode="auto", dock_style="fast", hidden=("Sparse infill",
 
 
 def e_balance(lines):
-    """Fejenkenti osszes E a G1 sorokbol (ellenorzeshez)."""
+    """Total E per tool from the move lines (for verification)."""
     cur, tot = 0, {}
     for ln in lines:
         m = RE_T.match(ln)
@@ -339,15 +339,15 @@ def e_balance(lines):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="U1 TowerLess utofeldolgozo")
+    ap = argparse.ArgumentParser(description="U1 TowerLess post-processor")
     ap.add_argument("gcode")
     ap.add_argument("--mode", choices=["auto", "dock", "part", "off"], default="auto")
     ap.add_argument("--dock-style", choices=["fast", "stock"], default="fast")
     ap.add_argument("--dwell-ms", type=int, default=2000)
     ap.add_argument("--dock-min-idle", type=float, default=0.0)
     ap.add_argument("--hidden", default="Sparse infill",
-                    help="vesszovel elvalasztott ;TYPE: nevek, amik rejtettnek szamitanak")
-    ap.add_argument("--cal", default=None, help="kalibracios JSON")
+                    help="comma-separated ;TYPE: names that count as hidden")
+    ap.add_argument("--cal", default=None, help="calibration JSON")
     ap.add_argument("--inplace", action="store_true")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("-o", "--out", default=None)
@@ -375,21 +375,21 @@ def main(argv=None):
 
     b0, b1 = e_balance(lines), e_balance(out)
     print("TowerLess v%s  ->  %s" % (VERSION, dst))
-    print("  fejcsere: %(swaps)d | dokk-prime: %(dock)d | darabon beluli: %(part)d | kihagyva: %(skipped)d" % summ)
-    print("  plusz prime osszesen: %.2f mm szal (%.2f g PLA)" % (
+    print("  toolchanges: %(swaps)d | dock primes: %(dock)d | in-part primes: %(part)d | skipped: %(skipped)d" % summ)
+    print("  extra prime in total: %.2f mm of filament (%.2f g PLA)" % (
         summ["extra_mm_total"], summ["extra_mm_total"] * FIL_AREA * 1.24 / 1000.0))
-    print("  osszehasonlitas (szamitott): toronyban %d csere x %.0f mm3 = %.1f mm szal" % (
+    print("  for comparison (calculated): a tower with %d toolchanges x %.0f mm3 = %.1f mm of filament" % (
         summ["swaps"], summ["prime_volume_cfg"], summ["tower_prime_mm_equiv"]))
-    print("  kalibracio: %s%s" % (summ["calibration"],
-          "  <-- NEM MERT alapertek!" if summ["calibration"] == "default-unmeasured" else ""))
+    print("  calibration: %s%s" % (summ["calibration"],
+          "  <-- UNMEASURED default!" if summ["calibration"] == "default-unmeasured" else ""))
     if a.mode in ("auto", "part") and summ["is_infill_first"].strip() != "1":
-        print("  FIGYELEM: is_infill_first = %s. Darabon beluli prime-hoz szeletelj "
-              "'Print infill first' beallitassal." % summ["is_infill_first"])
-    print("  G1 E-merleg fejenkent (elotte -> utana, mm):")
+        print("  WARNING: is_infill_first = %s. For in-part priming, slice with "
+              "'Print infill first' enabled." % summ["is_infill_first"])
+    print("  G1 E balance per tool (before -> after, mm):")
     for t in sorted(set(b0) | set(b1)):
-        print("    T%d: %.2f -> %.2f (kulonbseg %+.2f)" % (t, b0.get(t, 0), b1.get(t, 0),
-                                                         b1.get(t, 0) - b0.get(t, 0)))
-    print("  reszletek: %s" % rep)
+        print("    T%d: %.2f -> %.2f (difference %+.2f)" % (t, b0.get(t, 0), b1.get(t, 0),
+                                                           b1.get(t, 0) - b0.get(t, 0)))
+    print("  details: %s" % rep)
     return 0
 
 

@@ -22,7 +22,7 @@ The U1 already has a discard and cleaning station next to each dock, and the sto
 | `u1_swapless.py` | Experimental. Lets one tool print several layers in its own region before the next tool takes over, where colours are far enough apart. Verifies its own output and writes nothing if a check fails. |
 | `OLVASSEL.md` | Hungarian notes with the step-by-step test procedure. |
 
-Python 3, standard library only. Console messages and code comments are currently in Hungarian.
+Python 3, standard library only.
 
 ## Priming modes (`u1_towerless.py`)
 
@@ -38,11 +38,11 @@ Files sliced with the prime tower enabled, and files that were already processed
 # Slice in Snapmaker Orca with the prime tower switched off, export the G-code, then:
 python3 u1_towerless.py model.gcode              # -> model_towerless.gcode + a CSV report
 python3 u1_towerless.py --mode dock model.gcode
-python3 u1_towerless.py --cal kalibracio.json model.gcode
+python3 u1_towerless.py --cal test_dir/calibration.json model.gcode
 
 # Calibration strip test. Needs one real tower-less U1 G-code as a template for the start/end blocks.
 python3 u1_prime_experiment.py gcode --template real.gcode --out test_dir --quick
-python3 u1_prime_experiment.py analyze --results test_dir/eredmeny.csv --uses log/run1_uses.csv
+python3 u1_prime_experiment.py analyze --results test_dir/results.csv --uses log/run1_uses.csv
 
 # Read-only logging during any print, then timing analysis.
 export U1_PRINTER=http://PRINTER_IP:7125
@@ -54,7 +54,7 @@ python3 u1_swapless.py model.gcode -o model_sw.gcode
 python3 u1_towerless.py --mode dock model_sw.gcode -o model_sw_tl.gcode
 ```
 
-![Layout of the quick strip test](docs/terkep_gyors.svg)
+![Layout of the quick strip test](docs/strip_map_quick.svg)
 
 ## Measured so far
 

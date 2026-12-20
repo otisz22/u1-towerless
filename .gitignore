@@ -8,3 +8,5 @@ naplo/
 out/
 log/
 kalibracio.json
+calibration.json
+test_*/

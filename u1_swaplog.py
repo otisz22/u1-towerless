@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-U1 fejcsere-naplo: valodi csereidok es allasidok Moonrakerbol. CSAK OLVAS.
+U1 toolchange logger: real toolchange and idle times from Moonraker. READ-ONLY.
 
-Nyomtatas kozben 0,2 mp-enkent lekerdezi az aktiv fejet, a fej valodi helyzetet
-es a homersekleteket. Az away_s a dokk-zonaban (Y > 272 mm) toltott ido; a teljes
-csereidot (emelestol visszaeresztesig) az u1_swaptime.py szamolja a nyers naplobol.
-Kimenet:
-  <nev>_raw.csv   minden minta
-  <nev>_uses.csv  fejhasznalatonkent: use_idx, tool, away_s (ido a dokk-zonaban), idle_s (allasido)
-A use_idx az elso retegtol szamol, igy egyezik az u1_prime_experiment.py csik-sorszamaval.
+While a print runs, it polls the active tool, the real toolhead position and the
+temperatures every 0.2 s. away_s is the time spent in the dock zone (Y > 272 mm);
+the full toolchange time (from the lift to lowering again) is computed from the
+raw log by u1_swaptime.py.
+Output:
+  <name>_raw.csv   every sample
+  <name>_uses.csv  per tool use: use_idx, tool, away_s (time in the dock zone), idle_s (idle time)
+use_idx counts from the first layer, so it matches the strip numbers of u1_prime_experiment.py.
 
-  python3 u1_swaplog.py --printer http://NYOMTATO_IP:7125 --out naplo/teszt1
-A cim megadhato az U1_PRINTER kornyezeti valtozoban is.
-A nyomtatas vegen magatol megall (vagy Ctrl-C).
+  python3 u1_swaplog.py --printer http://PRINTER_IP:7125 --out log/test1
+The address can also be given in the U1_PRINTER environment variable.
+Stops by itself when the print ends (or Ctrl-C).
 """
 import argparse
 import csv
@@ -35,7 +36,7 @@ def poll(base):
 
 
 def summarize(samples, dock_y):
-    """samples: dict-ek listaja (t, tool, y, layer, state). Visszaad: uses lista."""
+    """samples: list of dicts (t, tool, y, layer, state). Returns the list of uses."""
     body = [s for s in samples if s["layer"] >= 1 and s["state"] == "printing"]
     if not body:
         return []
@@ -56,7 +57,7 @@ def summarize(samples, dock_y):
                 uses.append(cur)
                 cur = dict(tool=s["tool"], t_start=s["t"], away_s=s["t"] - away_from)
             elif cur["away_s"] is not None and away_from - cur["t_start"] < 5.0:
-                # csere utani dokk-prime: ugyanahhoz a cserehez szamoljuk
+                # dock prime right after a toolchange: counted into the same toolchange
                 cur["away_s"] += s["t"] - cur["t_start"]
                 cur["t_start"] = s["t"]
             away_from = None
@@ -71,14 +72,14 @@ def summarize(samples, dock_y):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="U1 fejcsere-naplo (csak olvas)")
+    ap = argparse.ArgumentParser(description="U1 toolchange logger (read-only)")
     ap.add_argument("--printer", default=os.environ.get("U1_PRINTER", "http://127.0.0.1:7125"),
-                    help="Moonraker cim; alapbol az U1_PRINTER kornyezeti valtozo")
-    ap.add_argument("--out", required=True, help="kimeneti nev elotag, pl. naplo/teszt1")
+                    help="Moonraker address; defaults to the U1_PRINTER environment variable")
+    ap.add_argument("--out", required=True, help="output name prefix, e.g. log/test1")
     ap.add_argument("--interval", type=float, default=0.2)
     ap.add_argument("--dock-y", type=float, default=272.0)
     ap.add_argument("--max-min", type=float, default=600.0)
-    ap.add_argument("--wait-min", type=float, default=30.0, help="ennyit var a nyomtatas indulasara")
+    ap.add_argument("--wait-min", type=float, default=30.0, help="how long to wait for the print to start")
     a = ap.parse_args(argv)
     base = a.printer.rstrip("/")
     d = os.path.dirname(a.out)
@@ -89,8 +90,8 @@ def main(argv=None):
     t0 = time.time()
     raw = open(a.out + "_raw.csv", "w", encoding="utf-8", newline="")
     w = csv.writer(raw)
-    w.writerow(["t", "state", "layer", "tool", "x", "y", "z", "T0", "T0_cel", "T1", "T1_cel",
-                "T2", "T2_cel", "T3", "T3_cel", "st0", "st1", "st2", "st3"])
+    w.writerow(["t", "state", "layer", "tool", "x", "y", "z", "T0", "T0_target", "T1", "T1_target",
+                "T2", "T2_target", "T3", "T3_target", "st0", "st1", "st2", "st3"])
     errors = 0
     try:
         while True:
@@ -100,10 +101,10 @@ def main(argv=None):
             try:
                 st = poll(base)
                 errors = 0
-            except Exception as e:  # halozati hiba: probalkozunk tovabb
+            except Exception as e:  # network error: keep trying
                 errors += 1
                 if errors > 150:
-                    print("Tul sok halozati hiba, leallok: %s" % e)
+                    print("Too many network errors, stopping: %s" % e)
                     break
                 time.sleep(a.interval)
                 continue
@@ -124,17 +125,17 @@ def main(argv=None):
                 raw.flush()
             if state == "printing":
                 if not seen_printing:
-                    print("Nyomtatas eszlelve: %s" % ps.get("filename", ""), flush=True)
+                    print("Print detected: %s" % ps.get("filename", ""), flush=True)
                 seen_printing = True
             elif seen_printing and state in ("complete", "standby", "cancelled", "error"):
-                print("A nyomtatas veget ert (%s)." % state)
+                print("The print has ended (%s)." % state)
                 break
             elif not seen_printing and now - t0 > a.wait_min * 60:
-                print("Nem indult nyomtatas %.0f perc alatt, leallok." % a.wait_min)
+                print("No print started within %.0f minutes, stopping." % a.wait_min)
                 break
             time.sleep(max(0.0, a.interval - (time.time() - now)))
     except KeyboardInterrupt:
-        print("Megszakitva.")
+        print("Interrupted.")
     finally:
         raw.close()
     uses = summarize(samples, a.dock_y)
@@ -147,11 +148,11 @@ def main(argv=None):
                          "" if u["away_s"] is None else round(u["away_s"], 2),
                          "" if u["idle_s"] is None else round(u["idle_s"], 2)])
     aw = sorted(u["away_s"] for u in uses if u["away_s"] is not None)
-    print("Mintak: %d | fejhasznalat az elso retegtol: %d" % (len(samples), len(uses)))
+    print("Samples: %d | tool uses from the first layer: %d" % (len(samples), len(uses)))
     if aw:
-        print("Fejcsere valodi ideje a dokk-zonaban (mp): median %.1f | min %.1f | max %.1f | osszesen %.0f" % (
+        print("Time in the dock zone per toolchange (s): median %.1f | min %.1f | max %.1f | total %.0f" % (
             aw[len(aw) // 2], aw[0], aw[-1], sum(aw)))
-    print("Kimenet: %s_raw.csv, %s_uses.csv" % (a.out, a.out))
+    print("Output: %s_raw.csv, %s_uses.csv" % (a.out, a.out))
     return 0
 
 

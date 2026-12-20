@@ -2,6 +2,8 @@
 
 Állapot: 2026-12-20, v0.1. A kód valódi U1-es G-kódon ellenőrizve fut, **nyomtatón még nem próbáltuk**. A csomagban van a második téma is: SwapLess (több réteg egy fejjel), lásd lent.
 
+A programok üzenetei és megjegyzései angolul vannak. A korábban legenerált `kiserlet_*` mappák fájl- és oszlopnevei még magyarok (`terv.csv`, `eredmeny.csv`, `hiany_mm`). Az új futtatások `plan.csv`, `results.csv`, `gap_mm` néven írnak, a kiértékelő mindkét változatot elfogadja.
+
 ## Fájlok
 
 | Fájl | Mire való |
@@ -55,14 +57,14 @@ Kezelések: `none` = gyári indulás, `dockF0`/`dockF2` = gyors dokk-prime +0/+2
 python3 u1_prime_experiment.py analyze --results kiserlet_gyors/eredmeny.csv --uses naplo/gyors1_uses.csv
 ```
 
-Kimenet: `kalibracio.json` (állásidő → plusz prime), és hogy szintenként melyik kezelés volt a legjobb.
+Kimenet: `calibration.json` (állásidő → plusz prime), és hogy szintenként melyik kezelés volt a legjobb.
 
 ## 4. Valódi modell
 
 Szeletelj torony nélkül, majd:
 
 ```bash
-python3 u1_towerless.py --cal kiserlet_gyors/kalibracio.json modell.gcode
+python3 u1_towerless.py --cal kiserlet_gyors/calibration.json modell.gcode
 ```
 
 Az eredmény `modell_towerless.gcode`, mellette CSV minden fejcseréről. Kalibráció nélkül a program nem mért alapértékekkel fut, és ezt ki is írja.
