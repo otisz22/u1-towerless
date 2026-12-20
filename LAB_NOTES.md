@@ -32,7 +32,7 @@ silk PLA (gold), one third-party matte PLA (red). Idle times: 19-30 s, 49-81 s, 
 | in-part prime (+2 mm at the start point) | 14 | a blob on all 14 |
 
 The dock prime also added 8.6 s per toolchange (14.7 s vs 6.1 s).
-Per-strip notes: `data/2026-12-20_round1_visual.csv`. Pictures: `docs/round1_starts_hu.jpg`,
+Per-strip notes: `data/2026-12-20_round1_visual.csv`. Pictures: `docs/round1_starts.jpg`,
 `docs/round1_frame_starts.jpg`.
 
 ## 2026-12-20, evening: strip test, round 2 (148 strips, 44 min)
@@ -69,7 +69,7 @@ while the same heads started cleanly later after 3 minutes of idle. (The link be
 inference, not a separate measurement.)
 
 Data: `data/2026-12-20_round2_*.csv`, per-strip notes in `data/2026-12-20_round2_visual.csv`.
-Pictures: `docs/round2_overview.jpg`, `docs/round2_highlights_hu.jpg`,
+Pictures: `docs/round2_overview.jpg`, `docs/round2_highlights.jpg`,
 `docs/round2_frame_first_use_and_long_idle.jpg`.
 
 ## What we take from it so far

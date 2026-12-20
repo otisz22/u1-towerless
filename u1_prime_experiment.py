@@ -447,23 +447,17 @@ def check_printer(base, tools):
     return info, colors
 
 
-def col(r, new, old):
-    """Reads a column by its English name, or by the Hungarian name written by earlier versions."""
-    v = r.get(new)
-    return r.get(old) if v is None else v
-
-
 def analyze(a):
     rows = []
     with open(a.results, encoding="utf-8") as f:
         for r in csv.DictReader(f):
-            v = (col(r, "gap_mm", "hiany_mm") or "").strip().replace(",", ".")
+            v = (r.get("gap_mm") or "").strip().replace(",", ".")
             if v == "":
                 continue
             r["gap"] = float(v)
-            r["idle"] = float(col(r, "planned_idle_s", "terv_allasido_s"))
-            r["phase"] = col(r, "phase", "szakasz")
-            r["treatment"] = col(r, "treatment", "kezeles")
+            r["idle"] = float(r.get("planned_idle_s"))
+            r["phase"] = r.get("phase")
+            r["treatment"] = r.get("treatment")
             rows.append(r)
     if not rows:
         raise SystemExit("No gap_mm value is filled in in the results file.")

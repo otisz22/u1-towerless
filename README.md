@@ -20,7 +20,6 @@ The U1 already has a discard and cleaning station next to each dock, and the sto
 | `u1_swaplog.py` | Read-only Moonraker logger: active tool, live position, temperatures. |
 | `u1_swaptime.py` | Computes toolchange duration, time at the prime tower and per-use idle times from a log. |
 | `u1_swapless.py` | Experimental. Lets one tool print several layers in its own region before the next tool takes over, where colours are far enough apart. Verifies its own output and writes nothing if a check fails. |
-| `OLVASSEL.md` | Hungarian notes with the step-by-step test procedure. |
 
 Python 3, standard library only.
 
@@ -128,4 +127,4 @@ MIT, see `LICENSE`.
 
       python3 u1_savings.py model.gcode
 
-- `tools/analyze_strip_log.py`: the per-treatment timing table for a strip test, from the logger's raw file and the plan (its output labels are in Hungarian for now).
+- `tools/analyze_strip_log.py`: the per-treatment timing table for a strip test, from the logger's raw file and the plan.

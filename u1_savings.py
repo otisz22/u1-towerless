@@ -17,7 +17,7 @@ It only reads a file; it does not talk to the printer.
 
 Usage:
   python3 u1_savings.py model.gcode
-  python3 u1_savings.py model.gcode --tower-s 11.2 --hu
+  python3 u1_savings.py model.gcode --tower-s 11.2
 """
 import argparse
 import math
@@ -35,12 +35,6 @@ TXT = {
         basis="(%d toolchanges x %.1f s; measured default, see --tower-s)", notower="No prime tower found in this file.",
         box="Tower footprint", note="Time is an estimate, filament is computed from the file.",
         of="of", none="unknown"),
-    "hu": dict(
-        file="Fájl", changes="Fejcserék", time="A szeletelő időbecslése", total="Szál a fájlban",
-        tower="Szál a törlőtoronyban", pertool="  fejenként (g)", tsave="Becsült idő a toronynál",
-        basis="(%d fejcsere x %.1f mp; mért alapérték, lásd --tower-s)", notower="Ebben a fájlban nincs törlőtorony.",
-        box="A torony helye", note="Az idő becslés, a szálmennyiség a fájlból számolt érték.",
-        of="/", none="ismeretlen"),
 }
 
 
@@ -126,9 +120,8 @@ def main(argv=None):
     ap.add_argument("gcode")
     ap.add_argument("--tower-s", type=float, default=11.2,
                     help="seconds at the prime tower per toolchange (default: median measured on one U1)")
-    ap.add_argument("--hu", action="store_true", help="Hungarian output")
     a = ap.parse_args(argv)
-    T = TXT["hu" if a.hu else "en"]
+    T = TXT["en"]
     r = analyze(a.gcode)
     total, tower = sum(r["g_tool"].values()), sum(r["g_tower"].values())
     print("%s: %s" % (T["file"], a.gcode))
