@@ -72,6 +72,45 @@ Data: `data/2026-12-20_round2_*.csv`, per-strip notes in `data/2026-12-20_round2
 Pictures: `docs/round2_overview.jpg`, `docs/round2_highlights.jpg`,
 `docs/round2_frame_first_use_and_long_idle.jpg`.
 
+## 2026-12-20, night: the same cost on a second print (tower on)
+
+From here on all four heads had Snapmaker SnapSpeed PLA (black, white, yellow, red).
+
+A full plate of New Year headband parts (headband, glasses, eight number tiles, six temples),
+70 toolchanges, sliced with the prime tower on.
+
+| | median |
+|---|---|
+| toolchange itself | 5.7 s |
+| time at the tower after a toolchange | 10.8 s |
+| total cost of one toolchange with the tower | 17.4 s |
+
+Measured print time 2 h 25 min 36 s (the slicer said 2 h 25 min 49 s). 15.9 min (11 %) was spent at
+the tower. Tower filament, computed from the G-code: 5.87 g of 64.57 g (9.1 %).
+Data: `data/2026-12-20_F_plate_tower_swaptime.csv`.
+
+## 2026-12-21: a real model, tower on vs tower off
+
+A 4-colour kid's headband with the number tiles "2027". The same model and the same filaments,
+sliced twice with Snapmaker Orca 2.4.1; the only difference is the prime tower setting.
+
+| | tower on | tower off |
+|---|---|---|
+| slicer time | 1 h 0 min 30 s | 44 min 6 s |
+| slicer filament | 23.78 g | 17.91 g |
+| toolchanges | 70 | 70 |
+
+**Tower on, measured:** print time 1 h 0 min 37 s. Toolchange 5.6 s, time at the tower after a
+toolchange 10.8 s, total cost of one toolchange 17.3 s (medians). 16.0 min of the 61 min (26 %)
+was spent at the tower. On a kitchen scale (1 g resolution): headband with the numbers 18 g,
+tower 6 g. The computed values were 17.91 g and 5.87 g.
+Data: `data/2026-12-21_kids_headband_tower_swaptime.csv`.
+
+**Tower off:** printing at the time of writing; the result will be added here.
+
+Across the three logged prints with a tower, one toolchange cost 17.2, 17.4 and 17.3 s (median),
+and the slicer's time estimate was within 13 s of the measured print time on both checked prints.
+
 ## What we take from it so far
 
 - In these tests the priming job of the tower was not needed after idle times up to 3.5 minutes,
@@ -80,10 +119,14 @@ Pictures: `docs/round2_overview.jpg`, `docs/round2_highlights.jpg`,
 - The brush wipe did not help and costs 2.4 s.
 - A later preheat is free.
 - A stringy filament needs its start hidden inside the part, not more priming.
+- On a real 4-colour model the tower took about a quarter of the print time and of the filament
+  (16 of 61 min; 6 of 24 g on the scale).
 
 ## Still open
 
-- A/B print of a real model, tower on vs off, with logged times and weighed waste.
-- Higher layers and other materials: everything above is first layer, PLA.
-- Hidden start (begin each tool's section on a hidden feature) is not implemented yet.
-- Logger: several short sample gaps (1.5-8 s) in round 2; affected toolchanges were left out.
+- Tower-off print of the kid's headband: time, weight and photos next to the tower-on print.
+- Per-head rule (tower or hidden start only for the heads that need it) and the photo evaluation
+  of a strip test are not written yet.
+- Strip tests are first layer only; the real-model prints are 30 layers (6 mm). PLA only.
+- Logger: on the long prints it found 69 of the 70 toolchanges, and the idle times derived from it
+  are wrong on those prints, so they are not reported. Short sample gaps (up to 8 s) also occur.

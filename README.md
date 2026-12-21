@@ -122,8 +122,8 @@ MIT, see `LICENSE`.
 
 ## Lab notes and the savings estimator
 
-- [`LAB_NOTES.md`](LAB_NOTES.md): every measurement so far (tower cost, two strip-test rounds), with data files and pictures.
-- `u1_savings.py`: reads a sliced G-code file and reports how much filament goes into the prime tower (computed from the file) and an estimate of the time spent there (toolchanges x a measured per-toolchange value, 11.2 s by default).
+- [`LAB_NOTES.md`](LAB_NOTES.md): every measurement so far (tower cost on three prints, two strip-test rounds, a real model printed with and without the tower), with data files and pictures.
+- `u1_savings.py`: reads a sliced G-code file and reports how much filament goes into the prime tower (computed from the file) and an estimate of the time spent there (toolchanges x a measured per-toolchange value, 13.8 s by default).
 
       python3 u1_savings.py model.gcode
 

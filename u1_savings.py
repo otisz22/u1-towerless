@@ -9,15 +9,17 @@ Reads a sliced G-code file (Snapmaker Orca, prime tower enabled) and reports:
   - the estimated time spent at the tower.
 
 The filament figure is computed from the file itself. The time figure is an ESTIMATE:
-toolchanges x seconds-per-toolchange, where the default (11.2 s) is the median measured
-on one Snapmaker U1 (tower visit before + after a toolchange). Measure your own with
+toolchanges x seconds-per-toolchange, where the default (13.8 s) is the average time spent at
+the tower per toolchange, measured on one Snapmaker U1 on two prints (15.9 min / 69 and
+16.0 min / 69 logged toolchanges). The median (about 11 s) underestimates the total, because a
+few tower visits are much longer (up to 63 s). Measure your own with
 u1_swaplog.py and pass it with --tower-s.
 
 It only reads a file; it does not talk to the printer.
 
 Usage:
   python3 u1_savings.py model.gcode
-  python3 u1_savings.py model.gcode --tower-s 11.2
+  python3 u1_savings.py model.gcode --tower-s 13.8
 """
 import argparse
 import math
@@ -118,8 +120,8 @@ def fmt_time(s):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="U1 savings estimator: time and filament the prime tower costs")
     ap.add_argument("gcode")
-    ap.add_argument("--tower-s", type=float, default=11.2,
-                    help="seconds at the prime tower per toolchange (default: median measured on one U1)")
+    ap.add_argument("--tower-s", type=float, default=13.8,
+                    help="seconds at the prime tower per toolchange (default: average measured on one U1)")
     a = ap.parse_args(argv)
     T = TXT["en"]
     r = analyze(a.gcode)
