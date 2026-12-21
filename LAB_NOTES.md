@@ -1,9 +1,14 @@
 # Lab notes
 
+All of this was done on a single Snapmaker U1 that is also the author's working printer for other
+jobs, so every test had to fit between other prints. That is why the sample sizes are small (one
+A/B pair of a real model, two strip-test rounds) and why some measurements are by eye or with a
+kitchen scale rather than with lab equipment.
+
 Everything here was measured on one Snapmaker U1 (0.4 mm nozzles, textured PEI, bed 65 °C, PLA).
 Times come from the read-only Moonraker logger (`u1_swaplog.py`, 0.2 s sampling). Print quality was
 judged by eye from phone photos and videos (about 10-45 px/mm), so gaps below roughly 0.5 mm are not
-visible. Nothing below is an A/B print of a real model yet.
+visible. The A/B print of a real model is at the end.
 
 ## 2026-12-20, morning: what the prime tower costs (stock print, tower on)
 
@@ -106,7 +111,21 @@ was spent at the tower. On a kitchen scale (1 g resolution): headband with the n
 tower 6 g. The computed values were 17.91 g and 5.87 g.
 Data: `data/2026-12-21_kids_headband_tower_swaptime.csv`.
 
-**Tower off:** printing at the time of writing; the result will be added here.
+**Tower off, measured:** print time 43 min 33 s (the slicer said 44 min 6 s). The printer's own
+extrusion counter gives 17.9 g, against 23.7 g for the tower-on print. On the kitchen scale the
+headband with the numbers weighed 18 g, the same as the tower-on one. All four number tiles, the
+stars and the band printed; no strings, blobs or missing parts are visible on the photos.
+The logger found 63 of the 70 toolchanges on this print; toolchange median 4.7 s.
+Data: `data/2026-12-21_kids_headband_no_tower_swaptime.csv`.
+
+| | tower on | tower off | difference |
+|---|---|---|---|
+| measured print time | 1 h 0 min 37 s | 43 min 33 s | 17 min 4 s (28 % less) |
+| filament (printer counter) | 23.7 g | 17.9 g | 5.8 g (25 % less) |
+| part on the scale | 18 g | 18 g | - |
+| prime tower on the scale | 6 g | - | - |
+
+Picture: `docs/headband_tower_on_vs_off.jpg`. Quality was compared by eye on phone photos.
 
 Across the three logged prints with a tower, one toolchange cost 17.2, 17.4 and 17.3 s (median),
 and the slicer's time estimate was within 13 s of the measured print time on both checked prints.
@@ -120,11 +139,12 @@ and the slicer's time estimate was within 13 s of the measured print time on bot
 - A later preheat is free.
 - A stringy filament needs its start hidden inside the part, not more priming.
 - On a real 4-colour model the tower took about a quarter of the print time and of the filament
-  (16 of 61 min; 6 of 24 g on the scale).
+  (16 of 61 min; 6 of 24 g on the scale). Printed without the tower, the same model took
+  17 min less and 6 g less filament, with no visible loss of quality.
 
 ## Still open
 
-- Tower-off print of the kid's headband: time, weight and photos next to the tower-on print.
+- More real models: one A/B pair so far, 6 mm tall, PLA only.
 - Per-head rule (tower or hidden start only for the heads that need it) and the photo evaluation
   of a strip test are not written yet.
 - Strip tests are first layer only; the real-model prints are 30 layers (6 mm). PLA only.

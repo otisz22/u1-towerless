@@ -1,130 +1,174 @@
 # U1 TowerLess
 
-Multi-colour printing on the Snapmaker U1 without a prime tower: G-code post-processing tools, plus the measurement kit used to calibrate them.
+**How much does the prime tower cost on a Snapmaker U1, and when can you print without it?**
+Measured on a real U1, with the tools to measure your own.
 
-> **Status (2026-12-20): work in progress.**
-> The strip test has run once on a physical U1, and the fast dock prime works in the middle of a print. The strips have not been evaluated yet, and no real model has been printed with processed G-code. Treat everything as experimental.
+![Same model, same filaments: the tower is a quarter of the job](docs/chart_headband_ab.png)
 
-## Why
+## In short
 
-On the U1 every toolchange is followed by a visit to the prime tower. On a real 4-colour print (see "Measured so far") the machine spent about twice as long at the tower as on the toolchange itself.
+- **The prime tower is expensive.** On three logged prints, every toolchange cost 17.2-17.4 s with the tower, against about 5 s for the toolchange itself. On a real 4-colour model the tower took **16 of 61 minutes (26 %)** and **6 of 24 g of filament (25 %)**.
+- **On the U1 it can often go.** The same model printed without the tower took **43 min 33 s instead of 1 h 0 min 37 s**, used **6 g less filament**, and came out with no visible difference.
+- **Why it works:** the U1 parks each tool at temperature in its own dock, so a nozzle that comes back after up to 3.5 minutes is already full and hot. In two strip tests (212 starts after idle times of 19-214 s) plain toolchanges started as cleanly as any priming method, and priming into the waste bin was the worst option.
+- **Where it doesn't:** the first use of each head in a print needs a real prime, and a stringy filament (silk PLA in our tests) needs its start hidden inside the part. A 15-minute strip test in this repository shows which case your filaments are.
+- **Tools:** a read-only toolchange logger, a strip-test generator, and `u1_savings.py`, which tells you from any sliced file how much filament and time its tower will cost.
 
-The U1 already has a discard and cleaning station next to each dock, and the stock start G-code uses it. TowerLess primes there (or inside hidden infill) after a toolchange, and sizes the prime by how long the tool has been idle.
+## Why this matters
 
-## What is in the repository
+The U1 is a 4-toolhead toolchanger. The slicer adds a prime tower by default, because on single-nozzle multi-colour printers it is needed: the nozzle must be flushed from the old colour to the new one. On a toolchanger there is nothing to flush. Each colour has its own nozzle, which waits in its dock at a standby temperature. The tower's remaining job is to refill a nozzle that may have oozed or cooled while parked.
 
-| File | Purpose |
+That job has a price, paid on every toolchange of every multi-colour print, and nobody had measured it on the U1. Users on the Snapmaker forum ask how to shrink or remove the tower ("U1 how to minimize prime tower in Orca?", 40 replies, about 8,900 views) without data on what it costs or what happens without it. This project measures both.
+
+## What we measured
+
+All tests were done on one Snapmaker U1 (0.4 mm nozzles, textured PEI plate, bed 65 °C, PLA, Snapmaker Orca 2.4.1) between 20 and 21 December 2026. Every number below links to a data file. Full details: [`LAB_NOTES.md`](LAB_NOTES.md).
+
+### 1. The tower costs about 11-12 s per toolchange, every time
+
+A read-only logger (`u1_swaplog.py`) samples the printer through Moonraker every 0.2 s: active tool, live position, temperatures. `u1_swaptime.py` finds each toolchange in the log and splits its time into the change itself and the visit to the tower.
+
+![One toolchange costs about 17 s with the tower](docs/chart_toolchange_cost.png)
+
+| Print | Toolchanges | Toolchange itself | At the tower (before + after) | Total per toolchange | Tower share of the print |
+|---|---|---|---|---|---|
+| 4-colour test print | 67 | 5.6 s | 11.6 s | 17.2 s | 16 % of 88.7 logged min |
+| New Year plate (2 h 26 min) | 70 | 5.7 s | 11.7 s | 17.4 s | 11 % (15.9 min) |
+| Kid's headband, tower on | 70 | 5.6 s | 11.7 s | 17.3 s | 26 % (16.0 min) |
+| Kid's headband, tower off | 70 | 4.7 s | - | 4.7 s | - |
+
+Medians. The tower time per toolchange is the same on very different prints, so the cost of a tower is predictable: toolchanges x about 14 s on average (the average is higher than the median because a few tower visits are much longer, up to 63 s). The smaller the model, the larger the tower's share, because the tower does not shrink with the model.
+
+Data: `data/2026-12-20_tower_print_swaptime.csv`, `data/2026-12-20_F_plate_tower_swaptime.csv`, `data/2026-12-21_kids_headband_tower_swaptime.csv`, `data/2026-12-21_kids_headband_no_tower_swaptime.csv`.
+
+### 2. A parked U1 nozzle starts cleanly without priming
+
+To see what happens without a tower, `u1_prime_experiment.py` generates a single-layer test print of short strips. Each strip is one use of one head after a planned idle time, started with a chosen treatment. The start of each strip's first line shows whether material was missing (a gap), extra (a blob) or dragged (a string).
+
+**Round 1** (64 strips, 17 min, idle times 19-170 s):
+
+| Start treatment | Strips | Result |
+|---|---|---|
+| nothing (plain toolchange) | 20 | no gap on any strip; slight excess on 8, a small knot on 1 |
+| prime 2 mm into the waste bin | 14 | gap of about 1-3.5 mm on 7, string or curl on 3 |
+| prime 2 mm at the start point in the part | 14 | a blob on all 14 |
+
+The bin prime also added 8.6 s per toolchange.
+
+![Strip starts in round 1](docs/round1_starts.jpg)
+
+**Round 2** (148 strips, 44 min, idle times 47-67 s and 168-214 s) tested six ways of starting, each on all heads at both idle levels:
+
+![The free options started as cleanly as any prime](docs/chart_strip_test_round2.png)
+
+- The three options that cost nothing (plain toolchange, shorter toolchange retraction, later preheat) gave 16 clean starts out of 18. One of the two defects followed a starved first use of that head (see below).
+- The quick prime into the waste bin was the worst again: 2 clean out of 6, with string loops, a lump and a tear, and +4.8 s per toolchange.
+- The brush wipe did not improve anything and added 2.4 s.
+- With the preheat started 19-25 s before the toolchange instead of 33-39 s, all heads were at 220 °C when they started printing, also after 3.5 minutes of idle. No strip in either round started below 212 °C.
+
+**The silk filament was different.** The head loaded with a third-party silk PLA left excess or a blob at the start of all 12 measured strips, whatever the treatment, and the brush wipe made it worse. Its problem is ooze and stringing, not missing material, so more priming cannot fix it.
+
+**First use needs a prime.** The first strip of two heads came out almost empty, and their next strip still started late, while the same heads started cleanly later, after 3 minutes of idle. The slicer's tower-off output calls the firmware's own pre-extrude macro (`SM_PRINT_PREEXTRUDE_FILAMENT`) after toolchanges, and the tower-off headband printed cleanly; what that macro does on a first use was not measured separately.
+
+![Selected cases from round 2](docs/round2_highlights.jpg)
+
+Per-strip notes: `data/2026-12-20_round1_visual.csv`, `data/2026-12-20_round2_visual.csv`. Plans, timings and pictures: `data/` and `docs/`.
+
+### 3. A real model, with and without the tower
+
+The kid's headband with the number tiles "2027": four colours, 70 toolchanges, 30 layers. Sliced twice with Snapmaker Orca 2.4.1, the only difference being the prime tower setting, and printed with the same four Snapmaker SnapSpeed PLA filaments.
+
+| | Tower on | Tower off | Difference |
+|---|---|---|---|
+| Measured print time | 1 h 0 min 37 s | 43 min 33 s | **17 min 4 s (28 % less)** |
+| Filament (printer counter) | 23.7 g | 17.9 g | **5.8 g (25 % less)** |
+| Part on the scale | 18 g | 18 g | - |
+| Prime tower on the scale | 6 g | - | - |
+| Slicer estimate | 1 h 0 min 30 s | 44 min 6 s | |
+
+![The two headbands](docs/headband_tower_on_vs_off.jpg)
+
+All four number tiles, the stars and the band printed in both versions. On the photos there is no visible difference in quality, and no strings or blobs on the tower-off part.
+
+### 4. The numbers can be predicted before printing
+
+The slicer's time estimate was within 13 s of the measured print time on the two tower-on prints we checked and within 33 s on the tower-off print, and its filament figures matched the kitchen scale within its 1 g resolution. `u1_savings.py` reads a sliced file and reports what its tower will cost:
+
+```
+$ python3 u1_savings.py kids_headband_tower.gcode
+Toolchanges: 70
+Slicer time estimate: 1 h 00 min
+Filament in the file: 23.78 g
+Filament in the prime tower: 5.87 g of 23.78 g (24.7%)
+Estimated time at the tower: 16 min 06 s (26.6%)
+```
+
+The measured values for this print were 16.0 min and 6 g.
+
+## Conclusions
+
+1. **The prime tower costs about 11-12 s and a fixed amount of filament per toolchange on the U1.** For small multi-colour models that is a quarter or more of the time and the filament.
+2. **For PLA in the tested idle range (up to 3.5 min), the U1 does not need the tower to refill its nozzles.** Parked tools stay hot and full. In our tests a plain toolchange started as cleanly as priming did, and the tower-off print of a real model matched the tower-on print.
+3. **Priming into the waste bin is not a good substitute.** It was slower and made the starts worse in both rounds.
+4. **The real limits are the first use of each head and stringy filaments.** The first use needs a real prime (the slicer's tower-off output calls the firmware's pre-extrude macro, and our tower-off print came out clean); stringy filament needs its start hidden inside the part, or the tower kept for that head only.
+5. **Check before you switch.** Run `u1_savings.py` to see what you would gain, and the 15-minute strip test to see whether your filaments start cleanly without a tower.
+
+### Practical recommendation for U1 users
+
+- PLA that starts cleanly in the strip test: slice with the prime tower switched off in Snapmaker Orca.
+- Silk or other stringy filament: keep the tower, or print that colour's starts on hidden features.
+- Long idle times (several minutes between uses of a head) were not tested; keep the tower for those until they are.
+
+## What changed in our own plan
+
+The project started as a G-code post-processor (`u1_towerless.py`) that replaces the tower with a prime at the waste bin, sized by idle time. The measurements showed that this prime makes the starts worse and costs time, while doing nothing worked better. We report that result as it is. The post-processor and its `dock` mode stay in the repository for reference and further experiments, but **we do not recommend `--mode dock`** on the basis of our data. The next steps are a per-head rule (tower or hidden start only for the heads that need it) and an automatic evaluation of strip-test photos.
+
+## Tools in this repository
+
+| File | What it does |
 |---|---|
-| `u1_towerless.py` | Post-processor. Takes G-code sliced **with the prime tower disabled** and adds idle-time-aware priming after each toolchange. |
-| `u1_prime_experiment.py` | Generates a single-layer strip test print and turns your measurements into a calibration file. |
-| `u1_swaplog.py` | Read-only Moonraker logger: active tool, live position, temperatures. |
-| `u1_swaptime.py` | Computes toolchange duration, time at the prime tower and per-use idle times from a log. |
-| `u1_swapless.py` | Experimental. Lets one tool print several layers in its own region before the next tool takes over, where colours are far enough apart. Verifies its own output and writes nothing if a check fails. |
+| `u1_savings.py` | Reads a sliced G-code file and reports the tower's filament (computed from the file) and time (toolchanges x 13.8 s, the average measured on the U1). |
+| `u1_swaplog.py` | Read-only Moonraker logger: active tool, live position, temperatures, every 0.2 s. Sends nothing to the printer. |
+| `u1_swaptime.py` | Splits each toolchange in a log into the change itself and the time at the tower. |
+| `u1_prime_experiment.py` | Generates the strip test (round 1: `--quick`, round 2: `--round2`) from a real U1 G-code template, and checks it before you print. |
+| `tools/analyze_strip_log.py` | Per-treatment timing table of a strip test from the log and the plan. |
+| `u1_towerless.py` | Experimental post-processor for tower-off G-code (dock prime, in-part prime). See "What changed in our own plan". |
+| `u1_swapless.py` | Experimental: lets one tool print several layers before the next takes over, where colours are far apart. Verifies its own output. |
 
 Python 3, standard library only.
 
-## Priming modes (`u1_towerless.py`)
-
-- `dock`: after picking up the tool, de-retract and prime at the discard station next to the dock, let the machine clean the nozzle, then travel to the part. Built from macros found in the stock firmware: `MOVE_TO_DISCARD_FILAMENT_POSITION`, `INNER_CUTOFF_BASE_DISCARD`, `INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD`, `INNER_DISCARD_FILAMENT_BASE_DISCARD` (or `INNER_PREEXTRUDE_FILAMENT` with `--dock-style stock`).
-- `part`: the extra material goes into the part. It is only hidden if the first feature after the toolchange is infill.
-- `auto` (default): `part` if the first feature after the toolchange is sparse infill, otherwise `dock`.
-
-Files sliced with the prime tower enabled, and files that were already processed, are refused.
-
-## Usage
+### Usage
 
 ```bash
-# Slice in Snapmaker Orca with the prime tower switched off, export the G-code, then:
-python3 u1_towerless.py model.gcode              # -> model_towerless.gcode + a CSV report
-python3 u1_towerless.py --mode dock model.gcode
-python3 u1_towerless.py --cal test_dir/calibration.json model.gcode
+# What would I save on this file?
+python3 u1_savings.py model.gcode
 
-# Calibration strip test. Needs one real tower-less U1 G-code as a template for the start/end blocks.
-python3 u1_prime_experiment.py gcode --template real.gcode --out test_dir --quick
-python3 u1_prime_experiment.py analyze --results test_dir/results.csv --uses log/run1_uses.csv
-
-# Read-only logging during any print, then timing analysis.
+# Log any print (read-only), then split the toolchange times.
 export U1_PRINTER=http://PRINTER_IP:7125
 python3 u1_swaplog.py --out log/run1
-python3 u1_swaptime.py log/run1_raw.csv --tower-box 212,0,271,62   # adjust the box to your tower position
+python3 u1_swaptime.py log/run1_raw.csv --tower-box 204,8,267,71   # your tower's area on the bed
 
-# Experimental: fewer toolchanges.
-python3 u1_swapless.py model.gcode -o model_sw.gcode
-python3 u1_towerless.py --mode dock model_sw.gcode -o model_sw_tl.gcode
+# Strip test: needs one real tower-off U1 G-code as a template for the start and end blocks.
+python3 u1_prime_experiment.py gcode --template real.gcode --out test_dir --quick
+python3 tools/analyze_strip_log.py log/run1_raw.csv test_dir/plan.csv
 ```
 
-![Layout of the quick strip test](docs/strip_map_quick.svg)
+## Limitations
 
-## Measured so far
-
-Read-only log of a 4-colour PLA print sliced with the prime tower (67 toolchanges in the file, 100.5 min print time), 2026-12-20. The log covers 88.7 minutes and 65 toolchanges, 0.5 s sampling:
-
-| | Median | Mean | Range |
-|---|---|---|---|
-| Toolchange, from lift to lowering again (64 regular ones) | 5.6 s | 5.8 s | 5.0–6.9 s |
-| Time at the prime tower after a toolchange | 10.7 s | 12.2 s | 10.1–24.0 s |
-| Total cost of one toolchange with the tower | 17.2 s | 18.8 s | |
-
-- 14.2 of the 88.7 logged minutes (16%) were spent at the prime tower.
-- 5.87 g of the 41.29 g of filament (14%) went into the prime tower. This is calculated from the G-code, not weighed; the same calculation reproduces the slicer's per-tool totals.
-- A tool waited between 81 and 495 s (median 211 s) before it was used again.
-
-First strip test print (64 strips, 2026-12-20), logged the same way:
-
-- It ran without an error: 63 toolchanges, 64 tool uses, 16.8 minutes for the strips.
-- Plain toolchange (46 of them): median 6.1 s (4.3–6.6 s).
-- Toolchange with the fast dock prime (14 of them): median 14.7 s (13.2–17.2 s), so the dock prime adds about 8.6 s.
-- The measured strips saw idle times of 19–170 s. The strips have not been evaluated yet.
-
-The per-toolchange tables behind these numbers are in `data/`.
-
-## Second round (prepared, not printed yet)
-
-`python3 u1_prime_experiment.py gcode --round2 --template real.gcode --out test_round2` generates a 148-strip test (48 measured strips, about 44 minutes) that asks whether the prime can be avoided altogether. Each treatment is used on all four tools at two idle levels, about 50–65 s and 180–225 s:
-
-- `none`: stock start without a tower (baseline)
-- `wipe`: brush the nozzle at the station, extrude nothing
-- `r5`: 5 mm toolchange retraction instead of 10 mm
-- `jit`: preheat 16 s before the toolchange instead of 30 s
-- `dockQ2`: quicker dock prime, +2 mm
-- `combo`: brush + 5 mm retraction + 16 s preheat
-
-![Layout of the second-round strip test](docs/strip_map_round2.svg)
-
-## Offline checks
-
-- `u1_towerless.py` on a real tower-less U1 G-code with 18 toolchanges: every toolchange de-retract was found and rewritten, and per-tool extrusion totals differ from the original only by the planned extra prime. A second run on its own output is refused.
-- `u1_swapless.py` on the same file: 18 toolchanges became 9. The built-in verification passed: all 46,787 extruding moves are present with the same tool, height and path; the retraction state is consistent; no travel passes close to higher, already printed material; the largest height difference while printing is 0.40 mm.
-- On a synthetic file with objects placed close together, a deliberately broken variant (safety lift disabled) was rejected by the verifier.
-- `u1_towerless.py` runs on SwapLess output.
-
-## Not done yet, known limits
-
-- No real model has been printed with processed G-code yet. The fast dock priming sequence has run 14 times in the strip test without an error; the print quality after it has not been evaluated.
-- The default calibration curve is a placeholder, not a measurement. Run the strip test first.
-- Time: the fast dock prime adds about 8.6 s to a toolchange, while the prime tower cost about 11 s per toolchange in the logged print. `dock` mode therefore saves only about 2–3 s per toolchange; `part` mode saves the whole tower time.
-- The `u1_swapless.py` defaults `--clear-radius 8` and `--max-dz 0.6` are unmeasured placeholders. They depend on how far the nozzle tip protrudes below the rest of the toolhead.
-- `u1_swapless.py` does not merge layers where colours touch, and never changes the first layer.
-- Idle time is estimated from the G-code without acceleration.
-- Only tried with G-code from Snapmaker Orca 2.4.1 (relative extrusion).
+- **One printer.** Everything was measured on a single U1, which is also the author's working printer for other jobs. Every test had to fit between other prints, so the sample sizes are small: one A/B pair of a real model, two strip-test rounds, four logged prints. The results show what happened on this machine; they are not a statistical guarantee.
+- **One A/B model.** The headband is 6 mm tall (30 layers). Tall prints and long idle times between uses of a head were not tested.
+- **PLA only.** Other materials, especially PETG and TPU, may ooze more while parked.
+- **Different filaments in the two parts of the study.** The strip tests used two Snapmaker SnapSpeed PLAs plus a third-party silk and a third-party matte PLA; the real-model prints used four Snapmaker SnapSpeed PLAs.
+- **Quality by eye.** Strip starts and parts were judged from phone photos and videos (about 10-45 px/mm), so gaps below about 0.5 mm are not visible. Weights are from a kitchen scale with 1 g resolution.
+- **Logger gaps.** On the long prints the logger missed 1-7 of the 70 toolchanges and has short sample gaps; affected values are left out, and per-use idle times on those prints are not reported.
 
 ## Safety
 
-These tools change G-code that moves a real machine, and they call firmware macros in the middle of a print. Stay at the printer for first runs, start with the strip test on an empty bed, and use at your own risk.
+`u1_swaplog.py`, `u1_swaptime.py` and `u1_savings.py` only read. `u1_prime_experiment.py`, `u1_towerless.py` and `u1_swapless.py` produce G-code that moves a real machine and calls firmware macros in the middle of a print. Stay at the printer for first runs, start with an empty bed, and use them at your own risk.
 
 ## Prior art
 
-Printing several layers per tool before swapping (interlayer tool clustering) was described by Petsiuk et al. in the Rapid Prototyping Journal (2024). `u1_swapless.py` is an independent G-code post-processor written for the U1's Orca output.
+Printing several layers per tool before swapping (interlayer tool clustering) was described by Petsiuk et al. in the Rapid Prototyping Journal (2024). `u1_swapless.py` is an independent implementation for the U1's Orca output. The measurement method and the U1 results in this repository are original.
 
 ## License
 
 MIT, see `LICENSE`.
-
-## Lab notes and the savings estimator
-
-- [`LAB_NOTES.md`](LAB_NOTES.md): every measurement so far (tower cost on three prints, two strip-test rounds, a real model printed with and without the tower), with data files and pictures.
-- `u1_savings.py`: reads a sliced G-code file and reports how much filament goes into the prime tower (computed from the file) and an estimate of the time spent there (toolchanges x a measured per-toolchange value, 13.8 s by default).
-
-      python3 u1_savings.py model.gcode
-
-- `tools/analyze_strip_log.py`: the per-treatment timing table for a strip test, from the logger's raw file and the plan.
