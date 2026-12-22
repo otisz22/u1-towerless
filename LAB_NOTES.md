@@ -130,10 +130,64 @@ Picture: `docs/headband_tower_on_vs_off.jpg`. Quality was compared by eye on pho
 Across the three logged prints with a tower, one toolchange cost 17.2, 17.4 and 17.3 s (median),
 and the slicer's time estimate was within 13 s of the measured print time on both checked prints.
 
+## 2026-12-21, evening: strip test, round 3 (164 strips, 49 min): longer idle, standby temperature
+
+Four Snapmaker SnapSpeed PLAs (black, white, yellow, red). Question: does a head that has been
+parked for about 6 minutes still start cleanly, and does it help to keep it warmer while it waits?
+The stock profile cools a parked head by 150 °C (target 70 °C) and reheats it before its next use.
+Three warmer settings were compared with it: parked at 160 °C, at 190 °C and at 220 °C (no
+cool-down). Each setting was measured on all four heads at two idle levels.
+
+All 164 tool uses matched the plan; every strip started at 220-221 °C; 163 toolchanges, median 5.6 s.
+
+| idle before the strip | standby setting | lowest nozzle temperature while parked | toolchange, median |
+|---|---|---|---|
+| 48-63 s | stock (-150 °C) | 198 °C (178-199) | 6.2 s |
+| 48 s | parked at 160 °C | 200 °C (199-201) | 6.3 s |
+| 48 s | parked at 190 °C | 200 °C (199-201) | 6.2 s |
+| 47-48 s | parked at 220 °C | 220 °C | 6.0 s |
+| 317-361 s | stock (-150 °C) | 70 °C | 5.9 s |
+| 346-353 s | parked at 160 °C | 160 °C | 5.9 s |
+| 342-360 s | parked at 190 °C | 190 °C | 5.4 s |
+| 345-357 s | parked at 220 °C | 220 °C | 5.8 s |
+
+With the three cool-down settings the reheating started 32-39 s before the strip.
+
+Start quality, from a 4K phone video (about 14 px/mm) and two photos:
+
+- **No gap on any of the 32 measured strips**, at either idle level and with any standby setting.
+- After 47-63 s of idle the four settings looked the same.
+- After 5-6 minutes of idle:
+
+| head | stock cool-down | parked at 160 °C | parked at 190 °C | parked at 220 °C |
+|---|---|---|---|---|
+| black | small lump | clean | small lump | lump / curl |
+| white | clean | clean | slight excess | clean |
+| yellow | clean | clean | clean | clean |
+| red | clean | blob | blob | larger blob |
+
+  The red head left a blob at the start with every warmer setting and none with the stock
+  cool-down. The black head leaves a small lump on many of its strips, also after short idle, so
+  only its curl at 220 °C stands out.
+- **First use again.** The first strips of the white, yellow and red heads came out thin for about
+  14, 33 and 41 mm of their 50 mm. The first strip of the black head, the first tool of the print,
+  was at full width; whether the printer's start sequence had primed it was not checked.
+- **Position on the plate.** Every strip in the right-most column (X 198-248) is thinner and more
+  translucent than the rest, also the short-idle ones, so this is not an effect of idle time. Bed
+  levelling before the print was switched off; a lower first layer on that side is the likely
+  cause (not measured). All four "parked at 220 °C" long-idle strips are in that column, so for
+  them only the start of the strip can be compared, not its body.
+
+Data: `data/2026-12-21_round3_*.csv`, `data/2026-12-21_round3_summary.txt`. Pictures:
+`docs/round3_overview.jpg`, `docs/round3_long_idle_starts.jpg`, `docs/round3_first_use.jpg`.
+Map: `docs/strip_map_round3.svg`.
+
 ## What we take from it so far
 
-- In these tests the priming job of the tower was not needed after idle times up to 3.5 minutes,
+- In the strip tests the priming job of the tower was not needed after idle times up to 6 minutes,
   except for the first use of each head.
+- Keeping a parked head warmer than the stock profile did not help the start and added blobs on
+  one head. The stock cool-down to 70 °C, with reheating about half a minute ahead, was enough.
 - Priming into the waste bin made the starts worse twice, in both the slow and the quick form.
 - The brush wipe did not help and costs 2.4 s.
 - A later preheat is free.
@@ -144,6 +198,7 @@ and the slicer's time estimate was within 13 s of the measured print time on bot
 
 ## Still open
 
+- Idle times beyond 6 minutes, and why the right-most column of round 3 printed thinner.
 - More real models: one A/B pair so far, 6 mm tall, PLA only.
 - Per-head rule (tower or hidden start only for the heads that need it) and the photo evaluation
   of a strip test are not written yet.

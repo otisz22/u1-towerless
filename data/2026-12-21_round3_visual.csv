@@ -1,0 +1,33 @@
+idx,column,row,tool,phase,treatment,planned_idle_s,gap_mm,note
+5,1,5,1,rr,none,47,0,
+6,1,6,2,rr,none,47,0,
+7,1,7,3,rr,none,47,0,
+8,1,8,4,rr,none,47,0,
+9,1,9,1,rr,sb60,47,0,
+10,1,10,2,rr,sb60,47,0,
+11,1,11,3,rr,sb60,47,0,
+12,1,12,4,rr,sb60,47,0,
+13,1,13,1,rr,sb30,47,0,
+14,1,14,2,rr,sb30,47,0,
+15,1,15,3,rr,sb30,47,0,
+16,1,16,4,rr,sb30,47,0,
+17,1,17,1,rr,sb0,47,0,
+18,1,18,2,rr,sb0,47,0,
+19,1,19,3,rr,sb0,47,0,
+20,1,20,4,rr,sb0,47,0,
+37,1,37,3,long300,none,333,0,
+38,1,38,4,long300,none,333,0,
+55,2,11,1,long300,none,367,0,small lump at the start (this head also leaves one after short idle)
+56,2,12,2,long300,none,361,0,
+73,2,29,3,long300,sb60,366,0,
+74,2,30,4,long300,sb60,360,0,blob at the start
+91,3,3,1,long300,sb60,366,0,
+92,3,4,2,long300,sb60,360,0,
+109,3,21,3,long300,sb30,366,0,
+110,3,22,4,long300,sb30,360,0,blob at the start
+127,3,39,1,long300,sb30,366,0,small lump at the start
+128,3,40,2,long300,sb30,360,0,"rounded start, slight excess"
+145,4,13,3,long300,sb0,366,0,
+146,4,14,4,long300,sb0,360,0,larger blob at the start
+163,4,31,1,long300,sb0,366,0,lump / curl at the start
+164,4,32,2,long300,sb0,360,0,

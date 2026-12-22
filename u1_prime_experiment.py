@@ -48,6 +48,10 @@ TREAT = {
     "dockQ2": dict(kind="dock", style="quick", extra=2.0, desc="dock prime, quick, +2 mm"),
     "combo":  dict(kind="wipe", extra=0.0, rtc=5.0, lead=16.0,
                    desc="brush only + 5 mm retraction + 16 s preheat"),
+    # third round: standby temperature while parked (stock profile: -150 C, so about 70 C)
+    "sb60":   dict(kind="none", extra=0.0, sb=-60.0, desc="parked at print temp -60 C (stock: -150 C)"),
+    "sb30":   dict(kind="none", extra=0.0, sb=-30.0, desc="parked at print temp -30 C"),
+    "sb0":    dict(kind="none", extra=0.0, sb=0.0, desc="parked at print temp (no cool-down)"),
 }
 COST_ORDER = ["none", "jit", "r5", "part2", "wipe", "combo", "dockQ2", "dockF0", "dockF2", "dockS2"]
 # Times (s) used ONLY for scheduling; the real values are measured by u1_swaplog.py.
@@ -162,6 +166,8 @@ def build_plan(tools, treatments, levels, long_treat, sparse=False, filler_feed=
     nxt = {}
     for u in reversed(uses):
         u["rtc_exit"] = TREAT[nxt[u["tool"]]["treat"]].get("rtc") if u["tool"] in nxt else None
+        # standby temperature while the tool is parked before its next use
+        u["sb_exit"] = TREAT[nxt[u["tool"]]["treat"]].get("sb") if u["tool"] in nxt else None
         nxt[u["tool"]] = u
     prev = {}
     for u in uses:
@@ -324,7 +330,13 @@ def gen_gcode(uses, tpl_lines):
             g("G1 X%.3f Y%.3f E-.3" % (ex - 2.0 * sgn, ey))
             g(";WIPE_END")
             g("; filament end gcode ")
-            if ooze:
+            sbx = uses[i - 1].get("sb_exit")
+            if sbx is not None:
+                if sbx < 0:
+                    g("M104 S%d T%d ; set nozzle temperature ;standby %+d C (experiment)" % (temp(p) + sbx, p, sbx))
+                else:
+                    g("; T%d stays at %d C while parked (experiment)" % (p, temp(p)))
+            elif ooze:
                 g("M104 S%d T%d ; set nozzle temperature ;cooldown" % (temp(p) + delta, p))
             g("; Change Tool%d -> Tool%d (layer 0)" % (p, t))
             g("G91")
@@ -527,6 +539,8 @@ def main(argv=None):
         p.add_argument("--quick", action="store_true", help="short gate test: 3 treatments, 120 s level")
         p.add_argument("--round2", action="store_true",
                        help="second round: brush only, 5 mm retraction, later preheat, quick dock prime, combination")
+        p.add_argument("--ooze", action="store_true",
+                       help="third round: standby temperature while parked (stock, -60, -30, 0 C), 300 s idle level")
         p.add_argument("--sparse", action="store_true",
                        help="the alternating strips only pass the time and are not measured")
         p.add_argument("--filler-feed", type=float, default=3000.0,
@@ -559,6 +573,10 @@ def main(argv=None):
     if a.round2:
         treatments = ["none", "wipe", "r5", "jit", "dockQ2", "combo"]
         levels, long_treat = [150], list(treatments)
+        a.sparse, a.filler_feed = True, 1500.0
+    if a.ooze:
+        treatments = ["none", "sb60", "sb30", "sb0"]
+        levels, long_treat = [300], list(treatments)
         a.sparse, a.filler_feed = True, 1500.0
     for x in treatments + long_treat:
         if x not in TREAT:

@@ -9,7 +9,7 @@ Measured on a real U1, with the tools to measure your own.
 
 - **The prime tower is expensive.** On three logged prints, every toolchange cost 17.2-17.4 s with the tower, against about 5 s for the toolchange itself. On a real 4-colour model the tower took **16 of 61 minutes (26 %)** and **6 of 24 g of filament (25 %)**.
 - **On the U1 it can often go.** The same model printed without the tower took **43 min 33 s instead of 1 h 0 min 37 s**, used **6 g less filament**, and came out with no visible difference.
-- **Why it works:** the U1 parks each tool at temperature in its own dock, so a nozzle that comes back after up to 3.5 minutes is already full and hot. In two strip tests (212 starts after idle times of 19-214 s) plain toolchanges started as cleanly as any priming method, and priming into the waste bin was the worst option.
+- **Why it works:** each U1 tool waits in its own dock with its filament loaded, and the stock profile reheats it about half a minute before its next use, so it comes back full and at temperature. In three strip tests (376 starts after idle times of 18 s to 6 min) plain toolchanges started as cleanly as any priming method, and priming into the waste bin was the worst option.
 - **Where it doesn't:** the first use of each head in a print needs a real prime, and a stringy filament (silk PLA in our tests) needs its start hidden inside the part. A 15-minute strip test in this repository shows which case your filaments are.
 - **Tools:** a read-only toolchange logger, a strip-test generator, and `u1_savings.py`, which tells you from any sliced file how much filament and time its tower will cost.
 
@@ -71,7 +71,16 @@ The bin prime also added 8.6 s per toolchange.
 
 ![Selected cases from round 2](docs/round2_highlights.jpg)
 
-Per-strip notes: `data/2026-12-20_round1_visual.csv`, `data/2026-12-20_round2_visual.csv`. Plans, timings and pictures: `data/` and `docs/`.
+**Round 3** (164 strips, 49 min, four SnapSpeed PLAs) went on to longer waits and asked whether a parked head should be kept warm. The stock profile cools a parked head to 70 °C and reheats it 32-39 s before its next use. We compared it with parking at 160, 190 and 220 °C, on all four heads, after 47-63 s and after 5-6 minutes of idle.
+
+![Starts after 5-6 minutes of idle, by standby temperature](docs/round3_long_idle_starts.jpg)
+
+- **None of the 32 measured strips started with a gap**, also after 6 minutes with the nozzle cooled to 70 °C in between. Every strip started at 220-221 °C.
+- **Keeping the head warm did not help.** After 5-6 minutes the red head left a blob at the start with all three warmer settings and none with the stock cool-down, and the black head curled at 220 °C. After 47-63 s the four settings looked the same.
+- **First use again:** the first strips of the white, yellow and red heads were thin for 14-41 mm of their 50 mm (`docs/round3_first_use.jpg`).
+- Strips in the right-most column of the plate were thinner whatever their idle time, most likely a first-layer height effect (bed levelling was switched off for this print; not measured). The 220 °C long-idle strips are in that column, so only their starts can be compared.
+
+Per-strip notes: `data/2026-12-20_round1_visual.csv`, `data/2026-12-20_round2_visual.csv`, `data/2026-12-21_round3_visual.csv`. Plans, timings and pictures: `data/` and `docs/`.
 
 ### 3. A real model, with and without the tower
 
@@ -107,7 +116,7 @@ The measured values for this print were 16.0 min and 6 g.
 ## Conclusions
 
 1. **The prime tower costs about 11-12 s and a fixed amount of filament per toolchange on the U1.** For small multi-colour models that is a quarter or more of the time and the filament.
-2. **For PLA in the tested idle range (up to 3.5 min), the U1 does not need the tower to refill its nozzles.** Parked tools stay hot and full. In our tests a plain toolchange started as cleanly as priming did, and the tower-off print of a real model matched the tower-on print.
+2. **For PLA in the tested idle range (up to 6 min in the strip tests), the U1 does not need the tower to refill its nozzles.** A parked tool keeps its filament loaded and is reheated before its next use; keeping it warm while it waits only added blobs. In our tests a plain toolchange started as cleanly as priming did, and the tower-off print of a real model matched the tower-on print.
 3. **Priming into the waste bin is not a good substitute.** It was slower and made the starts worse in both rounds.
 4. **The real limits are the first use of each head and stringy filaments.** The first use needs a real prime (the slicer's tower-off output calls the firmware's pre-extrude macro, and our tower-off print came out clean); stringy filament needs its start hidden inside the part, or the tower kept for that head only.
 5. **Check before you switch.** Run `u1_savings.py` to see what you would gain, and the 15-minute strip test to see whether your filaments start cleanly without a tower.
@@ -116,7 +125,8 @@ The measured values for this print were 16.0 min and 6 g.
 
 - PLA that starts cleanly in the strip test: slice with the prime tower switched off in Snapmaker Orca.
 - Silk or other stringy filament: keep the tower, or print that colour's starts on hidden features.
-- Long idle times (several minutes between uses of a head) were not tested; keep the tower for those until they are.
+- Idle times of up to 6 minutes between uses of a head started cleanly in the strip test (first layer, PLA). Longer waits were not tested; keep the tower for those until they are.
+- Leave the standby temperature of parked tools at the stock setting.
 
 ## What changed in our own plan
 
@@ -149,15 +159,16 @@ python3 u1_swaptime.py log/run1_raw.csv --tower-box 204,8,267,71   # your tower'
 
 # Strip test: needs one real tower-off U1 G-code as a template for the start and end blocks.
 python3 u1_prime_experiment.py gcode --template real.gcode --out test_dir --quick
+# (--ooze instead of --quick: the round 3 test of standby temperatures and 5-minute waits)
 python3 tools/analyze_strip_log.py log/run1_raw.csv test_dir/plan.csv
 ```
 
 ## Limitations
 
-- **One printer.** Everything was measured on a single U1, which is also the author's working printer for other jobs. Every test had to fit between other prints, so the sample sizes are small: one A/B pair of a real model, two strip-test rounds, four logged prints. The results show what happened on this machine; they are not a statistical guarantee.
-- **One A/B model.** The headband is 6 mm tall (30 layers). Tall prints and long idle times between uses of a head were not tested.
+- **One printer.** Everything was measured on a single U1, which is also the author's working printer for other jobs. Every test had to fit between other prints, so the sample sizes are small: one A/B pair of a real model, three strip-test rounds, four logged prints. The results show what happened on this machine; they are not a statistical guarantee.
+- **One A/B model.** The headband is 6 mm tall (30 layers). Tall prints were not tested, and idle times between uses of a head only up to 6 minutes, on single-layer strips.
 - **PLA only.** Other materials, especially PETG and TPU, may ooze more while parked.
-- **Different filaments in the two parts of the study.** The strip tests used two Snapmaker SnapSpeed PLAs plus a third-party silk and a third-party matte PLA; the real-model prints used four Snapmaker SnapSpeed PLAs.
+- **Different filaments in the two parts of the study.** Rounds 1 and 2 of the strip test used two Snapmaker SnapSpeed PLAs plus a third-party silk and a third-party matte PLA; round 3 and the real-model prints used four Snapmaker SnapSpeed PLAs.
 - **Quality by eye.** Strip starts and parts were judged from phone photos and videos (about 10-45 px/mm), so gaps below about 0.5 mm are not visible. Weights are from a kitchen scale with 1 g resolution.
 - **Logger gaps.** On the long prints the logger missed 1-7 of the 70 toolchanges and has short sample gaps; affected values are left out, and per-use idle times on those prints are not reported.
 
